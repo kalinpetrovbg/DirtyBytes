@@ -5,6 +5,7 @@ await mkdir(new URL("runtime/", dest), { recursive: true });
 for (const name of [
   "index.html",
   "dirtybytes.png",
+  "dirtybytes.svg",
   "style.css",
   "app.js",
   "scanner.js",
