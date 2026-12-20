@@ -7,7 +7,10 @@ let files = [],
   busy = false,
   stopped = false,
   modelReady = false,
+  resultPage = 0,
   scoresCache = new WeakMap();
+const resultPageSize = 500;
+const resultCards = [...document.querySelectorAll(".stats [data-filter]")];
 const mode = () => document.querySelector("[name=mode]:checked").value;
 const selected = () =>
   files.filter((file) => mode() === "both" || fileType(file) === mode());
@@ -26,6 +29,7 @@ function pick(name, entries) {
   files = entries;
   scoresCache = new WeakMap();
   rows = [];
+  resultPage = 0;
   $("progress").value = 0;
   state("Ready");
   render();
@@ -167,10 +171,26 @@ function render() {
   $("report").disabled = !rows.length;
   $("copy").disabled =
     busy || (!counts.NSFW && !counts.Review) || !window.showDirectoryPicker;
+  const filter = $("filter").value;
+  for (const card of resultCards) {
+    card.setAttribute("aria-pressed", String(card.dataset.filter === filter));
+  }
   const visible = rows.filter(
-    (r) =>
-      $("filter").value === "All" || r.classification === $("filter").value,
+    (r) => filter === "All" || r.classification === filter,
   );
+  const oldestPage = Math.max(
+    0,
+    Math.ceil(visible.length / resultPageSize) - 1,
+  );
+  resultPage = Math.min(resultPage, oldestPage);
+  const end = visible.length - resultPage * resultPageSize;
+  const start = Math.max(0, end - resultPageSize);
+  $("resultPagination").hidden = oldestPage === 0;
+  $("resultRange").textContent = visible.length
+    ? `Showing ${start + 1}–${end} of ${visible.length} results`
+    : "No matching results";
+  $("olderResults").disabled = resultPage === oldestPage;
+  $("newerResults").disabled = resultPage === 0;
   const tbody = $("rows");
   tbody.replaceChildren();
   if (!visible.length) {
@@ -178,11 +198,15 @@ function render() {
     const td = tr.insertCell();
     td.colSpan = 5;
     td.className = "empty";
-    td.textContent = rows.length
-      ? "No matching results."
-      : "Results will appear here after scanning.";
+    if (filter === "All") {
+      td.textContent = "Results will appear here after scanning.";
+    } else if (filter === "Error") {
+      td.textContent = "No scanning errors.";
+    } else {
+      td.textContent = `No ${filter} results.`;
+    }
   }
-  for (const row of visible.slice(-500)) {
+  for (const row of visible.slice(start, end)) {
     const tr = tbody.insertRow();
     const name = tr.insertCell();
     name.textContent = row.relative_path;
@@ -202,12 +226,27 @@ function render() {
       action.append(button);
     } else action.textContent = "—";
   }
-  $("resultNote").textContent =
-    visible.length > 500
-      ? "Showing the latest 500 matching results. The CSV includes all results."
-      : "Images may require review. Videos are flagged when both models confirm a sampled frame.";
 }
-$("filter").onchange = render;
+function showResults(filter) {
+  $("filter").value = filter;
+  resultPage = 0;
+  render();
+  document.querySelector(".table-scroll").scrollTop = 0;
+}
+for (const card of resultCards) {
+  card.onclick = () => showResults(card.dataset.filter);
+}
+$("filter").onchange = () => showResults($("filter").value);
+$("olderResults").onclick = () => {
+  resultPage++;
+  render();
+  document.querySelector(".table-scroll").scrollTop = 0;
+};
+$("newerResults").onclick = () => {
+  resultPage--;
+  render();
+  document.querySelector(".table-scroll").scrollTop = 0;
+};
 $("report").onclick = () =>
   download(
     new Blob([csv(rows)], { type: "text/csv;charset=utf-8" }),
@@ -332,6 +371,7 @@ $("start").onclick = async () => {
   const queue = selected().slice(0, limit);
   if (!queue.length) return;
   rows = [];
+  resultPage = 0;
   stopped = false;
   $("progress").max = queue.length;
   $("progress").value = 0;

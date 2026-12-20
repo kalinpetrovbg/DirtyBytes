@@ -150,22 +150,61 @@
             ></progress>
             <p id="status" role="status">Choose a folder to begin.</p>
           </div>
-          <div class="stats">
-            <div class="processed">
+          <div
+            class="stats"
+            role="group"
+            aria-label="Filter scan results by category"
+          >
+            <button
+              type="button"
+              class="processed"
+              data-filter="All"
+              aria-pressed="true"
+              aria-controls="rows"
+              title="Show all processed files"
+            >
               <small>Processed</small><strong id="processed">0</strong>
-            </div>
-            <div class="red">
+            </button>
+            <button
+              type="button"
+              class="red"
+              data-filter="NSFW"
+              aria-pressed="false"
+              aria-controls="rows"
+              title="Show NSFW results"
+            >
               <small>NSFW</small><strong id="nsfw">0</strong>
-            </div>
-            <div class="amber">
+            </button>
+            <button
+              type="button"
+              class="amber"
+              data-filter="Review"
+              aria-pressed="false"
+              aria-controls="rows"
+              title="Show results requiring review"
+            >
               <small>Review</small><strong id="reviewCount">0</strong>
-            </div>
-            <div class="green">
+            </button>
+            <button
+              type="button"
+              class="green"
+              data-filter="Normal"
+              aria-pressed="false"
+              aria-controls="rows"
+              title="Show normal results"
+            >
               <small>Normal</small><strong id="normal">0</strong>
-            </div>
-            <div class="gray">
+            </button>
+            <button
+              type="button"
+              class="gray"
+              data-filter="Error"
+              aria-pressed="false"
+              aria-controls="rows"
+              title="Show scanning errors"
+            >
               <small>Errors</small><strong id="errors">0</strong>
-            </div>
+            </button>
           </div>
           <div class="result-actions">
             <label
@@ -204,6 +243,17 @@
                 </tr>
               </tbody>
             </table>
+          </div>
+          <div id="resultPagination" class="result-pagination" hidden>
+            <span id="resultRange"></span>
+            <div class="buttons">
+              <button id="olderResults" type="button" class="secondary">
+                Older
+              </button>
+              <button id="newerResults" type="button" class="secondary">
+                Newer
+              </button>
+            </div>
           </div>
           <p class="hint" id="resultNote">
             Images may require review. Videos are flagged when both models

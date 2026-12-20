@@ -622,7 +622,8 @@ progress::-moz-progress-bar {
   margin-bottom: 24px;
 }
 
-.stats div {
+.stats button {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -630,6 +631,25 @@ progress::-moz-progress-bar {
   border-radius: 10px;
   border: 1px solid;
   border-top-width: 3px;
+  text-align: left;
+}
+
+.stats button:hover {
+  border-color: currentColor;
+}
+
+.stats button[aria-pressed="true"] {
+  border-color: currentColor;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.stats button[aria-pressed="true"]::after {
+  content: "✓";
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  font-size: 13px;
+  font-weight: 750;
 }
 
 .stats .processed {
@@ -695,6 +715,20 @@ progress::-moz-progress-bar {
 
 .result-actions {
   margin-bottom: 12px;
+}
+
+.result-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.result-pagination[hidden] {
+  display: none;
 }
 
 .result-actions label {
@@ -825,7 +859,7 @@ a:focus-visible {
   .stats {
     gap: 6px;
   }
-  .stats div {
+  .stats button {
     padding: 10px 7px;
   }
   .stats strong {
@@ -856,7 +890,7 @@ a:focus-visible {
     padding-left: 20px;
     padding-right: 20px;
   }
-  .stats div {
+  .stats button {
     padding: 13px 10px;
   }
   .stats strong {
