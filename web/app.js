@@ -16,6 +16,19 @@ const selected = () =>
   files.filter((file) => mode() === "both" || fileType(file) === mode());
 const status = (text) => ($("status").textContent = text);
 const state = (text) => ($("state").textContent = text);
+function showElapsed(milliseconds) {
+  const seconds = Math.floor(milliseconds / 1000);
+  const parts = [
+    Math.floor(seconds / 3600),
+    Math.floor(seconds / 60) % 60,
+    seconds % 60,
+  ];
+  const time = $("scanTime");
+  time.textContent = parts
+    .map((part) => String(part).padStart(2, "0"))
+    .join(":");
+  time.dateTime = `PT${seconds}S`;
+}
 function updateSelection() {
   const images = files.filter((f) => fileType(f) === "images").length,
     videos = files.length - images;
@@ -31,6 +44,7 @@ function pick(name, entries) {
   rows = [];
   resultPage = 0;
   $("progress").value = 0;
+  showElapsed(0);
   state("Ready");
   render();
   updateSelection();
@@ -402,6 +416,10 @@ $("start").onclick = async () => {
   stopped = false;
   $("progress").max = queue.length;
   $("progress").value = 0;
+  const scanStartedAt = performance.now();
+  const updateElapsed = () => showElapsed(performance.now() - scanStartedAt);
+  updateElapsed();
+  const elapsedTimer = setInterval(updateElapsed, 500);
   setBusy(true);
   state("Scanning");
   try {
@@ -468,6 +486,8 @@ $("start").onclick = async () => {
     state("Error");
     status(error.message || String(error));
   } finally {
+    clearInterval(elapsedTimer);
+    updateElapsed();
     setBusy(false);
   }
 };

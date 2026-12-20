@@ -57,18 +57,18 @@
             <legend>Media type</legend>
             <div class="choices">
               <label
-                ><input type="radio" name="mode" value="both" checked /><span
-                  >Images + videos</span
-                ></label
-              >
-              <label
-                ><input type="radio" name="mode" value="images" /><span
+                ><input type="radio" name="mode" value="images" checked /><span
                   >Images</span
                 ></label
               >
               <label
                 ><input type="radio" name="mode" value="videos" /><span
                   >Videos</span
+                ></label
+              >
+              <label
+                ><input type="radio" name="mode" value="both" /><span
+                  >Images + videos</span
                 ></label
               >
             </div>
@@ -139,7 +139,13 @@
         <section class="panel results" aria-labelledby="results">
           <div class="sectionhead">
             <h2 id="results">Scan results</h2>
-            <span id="state" class="state">Ready</span>
+            <div class="scan-meta">
+              <span class="scan-clock"
+                >Elapsed
+                <time id="scanTime" datetime="PT0S">00:00:00</time></span
+              >
+              <span id="state" class="state">Ready</span>
+            </div>
           </div>
           <div class="progress">
             <progress
