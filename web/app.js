@@ -9,7 +9,6 @@ let files = [],
   modelReady = false,
   scoresCache = new WeakMap();
 const mode = () => document.querySelector("[name=mode]:checked").value;
-const pathOf = (file) => file.webkitRelativePath || file.name;
 const selected = () =>
   files.filter((file) => mode() === "both" || fileType(file) === mode());
 const status = (text) => ($("status").textContent = text);
@@ -22,10 +21,9 @@ function updateSelection() {
     : "No folder selected";
   $("start").disabled = busy || !selected().length;
 }
-function pick(list) {
-  if (busy) return;
-  folderName = list[0]?.webkitRelativePath.split("/")[0] || "";
-  files = [...list].filter(fileType);
+function pick(name, entries) {
+  folderName = name;
+  files = entries;
   scoresCache = new WeakMap();
   rows = [];
   $("progress").value = 0;
@@ -38,11 +36,80 @@ function pick(list) {
       : "No supported media files found in this folder.",
   );
 }
-$("chooseFolder").onclick = () => $("folder").click();
+async function collectFolder(directory) {
+  const entries = [];
+  const pending = [{ directory, path: directory.name }];
+  while (pending.length) {
+    const current = pending.pop();
+    for await (const handle of current.directory.values()) {
+      const path = `${current.path}/${handle.name}`;
+      if (handle.kind === "directory") {
+        pending.push({ directory: handle, path });
+      } else if (fileType(handle)) {
+        entries.push({
+          name: handle.name,
+          path,
+          getFile: () => handle.getFile(),
+        });
+      }
+    }
+  }
+  return entries.sort((a, b) => a.path.localeCompare(b.path));
+}
+$("chooseFolder").onclick = async () => {
+  if (busy) return;
+  if (typeof window.showDirectoryPicker !== "function") {
+    $("folder").click();
+    return;
+  }
+  let directory;
+  try {
+    directory = await window.showDirectoryPicker({
+      mode: "read",
+      id: "dirtybytes-source",
+    });
+  } catch (error) {
+    status(
+      error.name === "AbortError"
+        ? "Folder access canceled or blocked by your browser."
+        : error.message,
+    );
+    return;
+  }
+  setBusy(true);
+  $("stop").disabled = true;
+  state("Reading folder");
+  status(`Finding media in ${directory.name}…`);
+  try {
+    pick(directory.name, await collectFolder(directory));
+  } catch (error) {
+    state("Error");
+    status(`Could not read the selected folder: ${error.message}`);
+  } finally {
+    setBusy(false);
+  }
+};
 $("folder").onchange = (e) => {
-  pick(e.target.files);
+  if (busy) return;
+  const list = [...e.target.files];
+  if (list.length) {
+    const name = list[0].webkitRelativePath.split("/")[0];
+    pick(
+      name,
+      list.filter(fileType).map((file) => ({
+        name: file.name,
+        path: file.webkitRelativePath || file.name,
+        getFile: () => file,
+      })),
+    );
+  }
   e.target.value = "";
 };
+if (typeof window.showDirectoryPicker !== "function") {
+  $("folderPermission").textContent =
+    "Your browser may display an “Upload” permission prompt. DirtyBytes processes the selected files locally.";
+  $("folderPermission").hidden = false;
+}
 for (const input of document.querySelectorAll("[name=mode]"))
   input.onchange = updateSelection;
 function setBusy(value) {
@@ -222,10 +289,10 @@ async function scanVideo(file, options) {
     URL.revokeObjectURL(url);
   }
 }
-function rowFor(file, media, scores, classification, reason) {
+function rowFor(file, path, media, scores, classification, reason) {
   return {
     file,
-    relative_path: pathOf(file),
+    relative_path: path,
     media,
     classification,
     reason,
@@ -276,17 +343,19 @@ $("start").onclick = async () => {
       await call("load");
       modelReady = true;
     }
-    for (const file of queue) {
+    for (const entry of queue) {
       if (stopped) break;
-      const media = fileType(file);
-      status(`Scanning ${pathOf(file)}…`);
+      const media = fileType(entry);
+      status(`Scanning ${entry.path}…`);
       try {
+        const file = await entry.getFile();
         if (media === "videos") {
           const result = await scanVideo(file, options);
           if (!result) break;
           rows.push(
             rowFor(
               file,
+              entry.path,
               media,
               result.scores,
               result.classification,
@@ -294,18 +363,28 @@ $("start").onclick = async () => {
             ),
           );
         } else {
-          let scores = scoresCache.get(file);
+          const cached = scoresCache.get(entry);
+          let scores =
+            cached?.size === file.size &&
+            cached.lastModified === file.lastModified
+              ? cached.scores
+              : undefined;
           if (!scores) {
             scores = await call("predict", await createImageBitmap(file));
-            scoresCache.set(file, scores);
+            scoresCache.set(entry, {
+              size: file.size,
+              lastModified: file.lastModified,
+              scores,
+            });
           }
           const [classification, reason] = classify(scores, options);
-          rows.push(rowFor(file, media, scores, classification, reason));
+          rows.push(
+            rowFor(file, entry.path, media, scores, classification, reason),
+          );
         }
       } catch (error) {
         rows.push({
-          file,
-          relative_path: pathOf(file),
+          relative_path: entry.path,
           media,
           classification: "Error",
           error: error.message || String(error),
@@ -330,7 +409,10 @@ $("copy").onclick = async () => {
   if (busy) return;
   let output;
   try {
-    output = await window.showDirectoryPicker({ mode: "readwrite" });
+    output = await window.showDirectoryPicker({
+      mode: "readwrite",
+      id: "dirtybytes-output",
+    });
   } catch (error) {
     if (error.name !== "AbortError") status(error.message);
     return;

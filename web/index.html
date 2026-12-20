@@ -76,13 +76,14 @@
           <div class="folder-picker">
             <div class="folder-icon" aria-hidden="true"></div>
             <strong>Choose a media folder</strong>
-            <p>Scan the folder and all of its subfolders.</p>
+            <p>Read-only scanning of the folder and its subfolders.</p>
             <div class="buttons">
               <button id="chooseFolder" class="folder-button">
                 Choose folder
               </button>
             </div>
             <input id="folder" type="file" webkitdirectory multiple hidden />
+            <p id="folderPermission" hidden></p>
             <p id="selection" aria-live="polite">No folder selected</p>
           </div>
           <fieldset>
