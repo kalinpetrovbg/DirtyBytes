@@ -1,0 +1,262 @@
+import csv
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from threading import Event
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent
+sys.path[:0] = [str(ROOT / ".packages"), str(ROOT)]
+
+from PIL import Image
+
+from models_runtime import Scores
+from scanner_engine import ScanOptions, exclusive_scan, run_scan, source_identity
+from video_runtime import video_frames
+
+
+class FixtureClassifier:
+    backend = "Test scores"
+
+    def __init__(self, _):
+        self.calls = 0
+
+    def predict(self, image):
+        self.calls += 1
+        marker = image.getpixel((0, 0))[0]
+        return {
+            1: Scores(0.95, 0.75),
+            2: Scores(0.60, 0.10, falconsai_center=0.90, falconsai_middle=0.60),
+            3: Scores(0.05, 0.10),
+            4: Scores(0.60, 0.65),
+        }[marker]
+
+
+def write_video(path, colors, rotation=0):
+    import av
+
+    with av.open(str(path), mode="w") as container:
+        stream = container.add_stream("mpeg4", rate=4, width=64, height=48, pix_fmt="yuv420p")
+        if rotation:
+            stream.set_display_rotation(rotation)
+        for color in colors:
+            frame = av.VideoFrame.from_image(Image.new("RGB", (64, 48), color))
+            for packet in stream.encode(frame):
+                container.mux(packet)
+        for packet in stream.encode():
+            container.mux(packet)
+
+
+def rows_from(summary):
+    with summary.report.open(encoding="utf-8-sig", newline="") as handle:
+        return {row["relative_path"]: row for row in csv.DictReader(handle, delimiter=";")}
+
+
+class ScannerTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.source = Path(temporary.name) / "Архив"
+        self.source.mkdir()
+        self.output = self.source / "Резултати"
+        self.model = FixtureClassifier("cpu")
+
+    def photo(self, name, marker):
+        path = self.source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (32, 32), (marker, 0, 0)).save(path)
+        return path
+
+    def scan(self, **kwargs):
+        return run_scan(
+            ScanOptions(self.source, self.output, **kwargs.pop("options", {})),
+            classifier_factory=lambda _: self.model,
+            **kwargs,
+        )
+
+    def test_preview_copy_resume_and_nested_destination(self):
+        first = self.photo("a/еднакво.png", 1)
+        second = self.photo("b/еднакво.png", 2)
+        self.photo("c/обикновена.png", 3)
+        broken = self.source / "z" / "d.jpg"
+        broken.parent.mkdir()
+        broken.write_bytes(b"broken image")
+        (self.source / "ignored.txt").write_text("text")
+        preview = self.scan(options={"limit": 2, "report_only": True})
+        self.assertEqual(preview.processed, 2)
+        self.assertFalse((self.output / "NSFW").exists())
+
+        conflict = self.output / "NSFW" / "a" / first.name
+        conflict.parent.mkdir(parents=True)
+        conflict.write_bytes(b"existing file")
+        full = self.scan()
+        self.assertEqual((full.processed, full.cached, self.model.calls), (4, 2, 3))
+        self.assertEqual(full.copies["copied"], 2)
+        self.assertEqual(conflict.read_bytes(), b"existing file")
+        rows = rows_from(full)
+        self.assertEqual(rows["z\\d.jpg"]["classification"], "Error")
+        self.assertEqual(rows["c\\обикновена.png"]["classification"], "Normal")
+        self.assertEqual((self.output / rows["a\\еднакво.png"]["output_path"]).read_bytes(), first.read_bytes())
+        self.assertEqual((self.output / "Review" / "b" / second.name).read_bytes(), second.read_bytes())
+        repeated = self.scan()
+        self.assertEqual((repeated.processed, repeated.cached, self.model.calls), (4, 3, 3))
+        self.assertEqual(repeated.copies["already_present"], 2)
+
+        modified = first.stat().st_mtime_ns + 2_000_000_000
+        self.photo("a/еднакво.png", 4)
+        os.utime(first, ns=(modified, modified))
+        result = self.scan()
+        self.assertEqual(result.cached, 2)
+        self.assertEqual(self.model.calls, 4)
+        self.assertTrue((self.output / "NSFW" / "a" / "еднакво (3).png").is_file())
+
+    def test_interrupted_scan_reuses_scores_and_keeps_full_report(self):
+        self.photo("a.png", 1)
+        self.photo("b.png", 2)
+        complete = self.scan(options={"limit": 1, "report_only": True})
+        original_report = complete.report.read_bytes()
+        stop = Event()
+
+        def progress(message, done, total):
+            if done == 1:
+                stop.set()
+
+        interrupted = self.scan(stop=stop, progress=progress)
+        self.assertTrue(interrupted.cancelled)
+        self.assertEqual(interrupted.report.name, "results-partial.csv")
+        self.assertEqual(interrupted.processed, 1)
+        self.assertEqual(complete.report.read_bytes(), original_report)
+        resumed = self.scan()
+        self.assertEqual((resumed.processed, resumed.cached, self.model.calls), (2, 1, 2))
+
+    def test_rejects_output_ancestor_and_concurrent_writer(self):
+        with self.assertRaises(ValueError):
+            run_scan(ScanOptions(self.source, self.source.parent))
+        self.scan()
+        with exclusive_scan(self.output / "_scanner"):
+            with self.assertRaisesRegex(OSError, "Вече"):
+                self.scan()
+
+    def test_source_identity_uses_volume_and_folder(self):
+        windows = unittest.mock.Mock()
+
+        def mount(path, buffer, count):
+            buffer.value = str(Path(path).anchor)
+            return 1
+
+        def volume(path, buffer, count):
+            buffer.value = "\\\\?\\Volume{11111111-1111-1111-1111-111111111111}\\"
+            return 1
+
+        windows.GetVolumePathNameW.side_effect = mount
+        windows.GetVolumeNameForVolumeMountPointW.side_effect = volume
+        with patch("scanner_engine.ctypes.windll.kernel32", windows):
+            self.assertEqual(source_identity(Path("E:/Photos")), source_identity(Path("F:/Photos")))
+            self.assertNotEqual(source_identity(Path("E:/Photos")), source_identity(Path("F:/Other")))
+
+    def test_csv_filename_cannot_be_formula(self):
+        self.photo("=sample.png", 1)
+        result = self.scan(options={"report_only": True})
+        row = rows_from(result)["'=sample.png"]
+        self.assertEqual(row["classification"], "NSFW")
+
+    def test_nsfw_requires_confirmation_and_consistent_signals_go_to_review(self):
+        options = ScanOptions(self.source, self.output)
+        self.assertEqual(options.classify(Scores(0.99, 0)), ("Normal", "insufficient_signal"))
+        self.assertEqual(options.classify(Scores(0.92, 0.70)), ("NSFW", "both_models"))
+        self.assertEqual(options.classify(Scores(0.81, 0, "", 0.96, 0.95)),
+                         ("Review", "consistent_falconsai"))
+        self.assertEqual(options.classify(Scores(0.002, 0.90)), ("Review", "strong_nudenet"))
+        self.assertEqual(options.classify(Scores(0.002, 0.65)), ("Normal", "insufficient_signal"))
+
+    def test_old_cache_is_migrated_and_scores_are_refreshed(self):
+        photo = self.photo("sample.png", 1)
+        metadata = self.output / "_scanner"
+        metadata.mkdir(parents=True)
+        with sqlite3.connect(metadata / "scan.sqlite3") as database:
+            database.execute("""
+                CREATE TABLE scores (
+                    path TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL,
+                    model_key TEXT NOT NULL, falconsai REAL NOT NULL, nudenet REAL NOT NULL, label TEXT NOT NULL
+                )
+            """)
+            info = photo.stat()
+            database.execute("INSERT INTO scores VALUES (?, ?, ?, ?, ?, ?, ?)", (
+                photo.name, info.st_size, info.st_mtime_ns, "1/old-models", 0.01, 0, "",
+            ))
+        database.close()
+        result = self.scan(options={"report_only": True})
+        self.assertEqual((result.cached, self.model.calls), (0, 1))
+        self.assertEqual(rows_from(result)["sample.png"]["classification"], "NSFW")
+        self.assertEqual(self.scan(options={"report_only": True}).cached, 1)
+
+    def test_video_mode_copies_only_confirmed_clips_and_skips_photos(self):
+        self.photo("ignore.png", 1)
+        originals = self.source / "Телефон"
+        originals.mkdir()
+        confirmed = originals / "hit.MP4"
+        review = originals / "review.mov"
+        broken = originals / "broken.mp4"
+        blue, red, green = (0, 0, 255), (255, 0, 0), (0, 255, 0)
+        write_video(confirmed, [blue] * 12 + [red] + [blue] * 13, rotation=90)
+        write_video(review, [green] * 2)
+        broken.write_bytes(b"invalid video")
+
+        frames = list(video_frames(confirmed, Event()))
+        self.assertEqual(len(frames), 4)
+        self.assertTrue(all(frame.size == (48, 64) for frame in frames))
+        self.assertGreater(frames[1].getpixel((0, 0))[0], 220)
+        self.assertGreater(frames[2].getpixel((0, 0))[2], 220)
+
+        class VideoClassifier:
+            backend = "Test scores"
+
+            def predict(self, image):
+                red_value, green_value, _ = image.getpixel((0, 0))
+                if red_value > 220:
+                    return Scores(0.95, 0.75)
+                if green_value > 220:
+                    return Scores(0.65, 0.05, falconsai_center=0.90, falconsai_middle=0.70)
+                return Scores(0.05, 0.1)
+
+        options = ScanOptions(self.source, self.output, media="videos")
+        result = run_scan(options, classifier_factory=lambda _: VideoClassifier())
+        target = self.output / "Телефон" / "hit.MP4"
+        self.assertIsNone(result.report)
+        self.assertEqual((result.found, result.processed), (3, 3))
+        self.assertEqual((result.counts["NSFW"], result.counts["Error"]), (1, 1))
+        self.assertEqual(result.copies["copied"], 1)
+        self.assertEqual(target.read_bytes(), confirmed.read_bytes())
+        self.assertEqual([path for path in self.output.rglob("*") if path.is_file()], [target])
+
+        photo = self.scan(options={"report_only": True})
+        self.assertEqual(photo.processed, 1)
+        saved_report = photo.report.read_bytes()
+        repeat = run_scan(options, classifier_factory=lambda _: VideoClassifier())
+        self.assertEqual(repeat.copies["copied"], 0)
+        self.assertEqual(repeat.copies["already_present"], 1)
+        self.assertEqual(photo.report.read_bytes(), saved_report)
+
+    def test_stopping_video_during_prediction_leaves_output_empty(self):
+        write_video(self.source / "stop.mp4", [(255, 0, 0)])
+        stop = Event()
+
+        class StopAfterFrame:
+            backend = "Test scores"
+
+            def predict(self, _):
+                stop.set()
+                return Scores(0.95, 0.75)
+
+        result = run_scan(ScanOptions(self.source, self.output, media="videos"),
+                          stop=stop, classifier_factory=lambda _: StopAfterFrame())
+        self.assertTrue(result.cancelled)
+        self.assertEqual(result.processed, 0)
+        self.assertEqual(list(self.output.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
