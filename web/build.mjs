@@ -4,6 +4,7 @@ const dest = new URL("dist/", root);
 await mkdir(new URL("runtime/", dest), { recursive: true });
 for (const name of [
   "index.html",
+  "dirtybytes.png",
   "style.css",
   "app.js",
   "scanner.js",

@@ -61,20 +61,6 @@ a {
   color: var(--accent);
 }
 
-.mark {
-  display: grid;
-  place-items: center;
-  width: 41px;
-  height: 41px;
-  border-radius: 12px;
-  background: linear-gradient(140deg, #3c65ae, #75549f);
-  color: #fff;
-  font-size: 16px;
-  font-weight: 750;
-  letter-spacing: -0.9px;
-  box-shadow: 0 3px 7px #4c50952c;
-}
-
 .repo {
   display: inline-flex;
   align-items: center;
