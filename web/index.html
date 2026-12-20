@@ -21,18 +21,29 @@
     </header>
     <main>
       <section class="intro">
-        <div>
+        <div class="intro-copy">
           <h1>Scan images <span class="title-accent">&amp; videos.</span></h1>
           <p>
             Find explicit content in your media collection using Falconsai and
             NudeNet. Your files stay on your device.
           </p>
         </div>
-        <div class="privacy">
-          <span class="privacy-icon" aria-hidden="true">✓</span>
-          <div>
-            <strong>Local processing</strong
-            ><small>AI inference runs in your browser</small>
+        <div class="hero-actions">
+          <a
+            class="desktop-download"
+            href="https://github.com/kalinpetrovbg/DirtyBytes/archive/refs/heads/main.zip"
+          >
+            <span class="download-icon" aria-hidden="true">↓</span>
+            <div>
+              <strong>Download ZIP</strong><small>Windows desktop app</small>
+            </div>
+          </a>
+          <div class="privacy">
+            <span class="privacy-icon" aria-hidden="true">✓</span>
+            <div>
+              <strong>Local processing</strong>
+              <small>AI inference runs in your browser</small>
+            </div>
           </div>
         </div>
       </section>
@@ -62,24 +73,17 @@
               >
             </div>
           </fieldset>
-          <div id="drop" class="drop">
-            <div class="folder-icon" aria-hidden="true">↑</div>
-            <strong>Choose media files</strong>
-            <p>Drop files here or select a whole folder.</p>
+          <div class="folder-picker">
+            <div class="folder-icon" aria-hidden="true"></div>
+            <strong>Choose a media folder</strong>
+            <p>Scan the folder and all of its subfolders.</p>
             <div class="buttons">
-              <button id="chooseFiles" class="secondary">Choose files</button
-              ><button id="chooseFolder" class="secondary">
+              <button id="chooseFolder" class="folder-button">
                 Choose folder
               </button>
             </div>
-            <input id="files" type="file" multiple hidden /><input
-              id="folder"
-              type="file"
-              webkitdirectory
-              multiple
-              hidden
-            />
-            <p id="selection" aria-live="polite">No files selected</p>
+            <input id="folder" type="file" webkitdirectory multiple hidden />
+            <p id="selection" aria-live="polite">No folder selected</p>
           </div>
           <fieldset>
             <legend>Detection thresholds</legend>
@@ -143,7 +147,7 @@
               max="1"
               aria-label="Scan progress"
             ></progress>
-            <p id="status" role="status">Choose files or a folder to begin.</p>
+            <p id="status" role="status">Choose a folder to begin.</p>
           </div>
           <div class="stats">
             <div class="processed">

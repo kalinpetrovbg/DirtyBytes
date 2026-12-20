@@ -1,6 +1,7 @@
 import { classify, fileType, csv } from "./scanner.js";
 const $ = (id) => document.getElementById(id);
 let files = [],
+  folderName = "",
   rows = [],
   worker,
   busy = false,
@@ -16,13 +17,14 @@ const state = (text) => ($("state").textContent = text);
 function updateSelection() {
   const images = files.filter((f) => fileType(f) === "images").length,
     videos = files.length - images;
-  $("selection").textContent = files.length
-    ? `${images} images · ${videos} videos · ${selected().length} selected for scanning`
-    : "No files selected";
+  $("selection").textContent = folderName
+    ? `${folderName} · ${images} images · ${videos} videos · ${selected().length} selected for scanning`
+    : "No folder selected";
   $("start").disabled = busy || !selected().length;
 }
 function pick(list) {
   if (busy) return;
+  folderName = list[0]?.webkitRelativePath.split("/")[0] || "";
   files = [...list].filter(fileType);
   scoresCache = new WeakMap();
   rows = [];
@@ -30,27 +32,19 @@ function pick(list) {
   state("Ready");
   render();
   updateSelection();
-  status(files.length ? "Ready to scan." : "No supported media files found.");
+  status(
+    files.length
+      ? "Ready to scan."
+      : "No supported media files found in this folder.",
+  );
 }
-$("chooseFiles").onclick = () => $("files").click();
 $("chooseFolder").onclick = () => $("folder").click();
-for (const id of ["files", "folder"])
-  $(id).onchange = (e) => {
-    pick(e.target.files);
-    e.target.value = "";
-  };
+$("folder").onchange = (e) => {
+  pick(e.target.files);
+  e.target.value = "";
+};
 for (const input of document.querySelectorAll("[name=mode]"))
   input.onchange = updateSelection;
-$("drop").ondragover = (e) => {
-  e.preventDefault();
-  if (!busy) $("drop").classList.add("drag");
-};
-$("drop").ondragleave = () => $("drop").classList.remove("drag");
-$("drop").ondrop = (e) => {
-  e.preventDefault();
-  $("drop").classList.remove("drag");
-  pick(e.dataTransfer.files);
-};
 function setBusy(value) {
   busy = value;
   for (const el of document.querySelectorAll(".config input,.config button"))

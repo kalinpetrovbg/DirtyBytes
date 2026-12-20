@@ -6,13 +6,13 @@ DirtyBytes detects nudity and sexually explicit content in **both images and vid
 
 [Open DirtyBytes in your browser](https://kalinpetrovbg.github.io/DirtyBytes/)
 
-- Scan **images, videos, or both** in a single session. Choose individual files or a folder and its subfolders.
+- Scan **images, videos, or both** in a single session. Choose a folder to scan its supported media, including all subfolders.
 - Both AI models run in the browser using ONNX Runtime Web. The first run downloads approximately 356 MB of models; browser caching may speed up subsequent runs.
 - Images are classified as `NSFW`, `Review`, or `Normal`. Videos are checked at the start, every three seconds, and near the end. A video is flagged as `NSFW` when both models confirm a sampled frame.
 - Adjust the detection thresholds and optionally limit the number of files to scan.
 - Export a CSV report, download flagged files individually, or copy flagged originals to a selected folder in browsers supporting the File System Access API.
 
-Use a current version of Chrome or Edge for the best folder-access experience. Image and video decoding depends on the browser and operating system. Files that cannot be decoded appear as errors in the report. The browser version uses CPU WebAssembly, requires enough memory to load both models, and retains image scores for the current file selection. The desktop edition supports additional codecs, DirectML GPU acceleration, and persistent scan resumption.
+Use a current version of Chrome or Edge for the best folder-access experience. Image and video decoding depends on the browser and operating system. Files that cannot be decoded appear as errors in the report. The browser version uses CPU WebAssembly, requires enough memory to load both models, and retains image scores for the current folder selection. The desktop edition supports additional codecs, DirectML GPU acceleration, and persistent scan resumption.
 
 ## Windows desktop application
 
