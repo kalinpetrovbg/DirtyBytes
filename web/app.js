@@ -124,7 +124,7 @@ function setBusy(value) {
   updateSelection();
   render();
 }
-function call(type, bitmap) {
+function call(type, bitmap, singleThread = false) {
   return new Promise((resolve, reject) => {
     try {
       if (!worker)
@@ -137,18 +137,45 @@ function call(type, bitmap) {
     }
     worker.onmessage = ({ data }) => {
       if (data.status) status(data.status);
-      else if (data.error) reject(Error(data.error));
-      else resolve(data.result);
+      else if (data.error) {
+        const error = Error(data.error);
+        error.retrySingleThread = data.retrySingleThread;
+        reject(error);
+      } else resolve(data.result);
     };
     worker.onerror = (e) => {
       modelReady = false;
       worker.terminate();
       worker = null;
-      reject(Error(e.message || "AI worker failed to start."));
+      const error = Error(e.message || "AI worker failed to start.");
+      error.retrySingleThread = true;
+      reject(error);
     };
     if (bitmap) worker.postMessage({ type, bitmap }, [bitmap]);
-    else worker.postMessage({ type });
+    else worker.postMessage({ type, singleThread });
   });
+}
+async function prepareModels() {
+  let result;
+  try {
+    result = await call("load");
+  } catch (error) {
+    worker?.terminate();
+    worker = null;
+    if (!self.crossOriginIsolated || !error.retrySingleThread) throw error;
+    status("Retrying with one CPU thread…");
+    try {
+      result = await call("load", null, true);
+    } catch (fallbackError) {
+      worker?.terminate();
+      worker = null;
+      throw fallbackError;
+    }
+  }
+  const threads = result.threads || 1;
+  $("engineInfo").textContent =
+    `Local AI · ${threads} CPU ${threads === 1 ? "thread" : "threads"}`;
+  modelReady = true;
 }
 function download(blob, name) {
   const url = URL.createObjectURL(blob),
@@ -380,8 +407,7 @@ $("start").onclick = async () => {
   try {
     if (!modelReady) {
       status("Preparing AI models…");
-      await call("load");
-      modelReady = true;
+      await prepareModels();
     }
     for (const entry of queue) {
       if (stopped) break;
@@ -513,3 +539,5 @@ $("copy").onclick = async () => {
 };
 updateSelection();
 render();
+$("chooseFolder").disabled = false;
+status("Choose a folder to begin.");

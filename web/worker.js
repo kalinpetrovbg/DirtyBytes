@@ -1,6 +1,9 @@
 import * as ort from "./runtime/ort.wasm.min.mjs";
 import { MODEL_SPECS, nudeScore } from "./scanner.js";
-ort.env.wasm.numThreads = 1;
+ort.env.wasm.numThreads = self.crossOriginIsolated
+  ? Math.min(4, navigator.hardwareConcurrency || 4)
+  : 1;
+ort.env.wasm.initTimeout = 20000;
 ort.env.wasm.wasmPaths = new URL("./runtime/", import.meta.url).href;
 let sessions;
 const status = (message) => postMessage({ status: message });
@@ -41,18 +44,24 @@ async function load() {
       const bytes = await modelBytes(spec);
       status(`Loading ${spec.name} into memory…`);
       const side = spec.name === "Falconsai" ? 224 : 320;
-      loaded.push(
-        await ort.InferenceSession.create(bytes, {
-          executionProviders: ["wasm"],
-          freeDimensionOverrides: {
-            batch_size: 1,
-            batch: 1,
-            num_channels: 3,
-            height: side,
-            width: side,
-          },
-        }),
-      );
+      try {
+        loaded.push(
+          await ort.InferenceSession.create(bytes, {
+            executionProviders: ["wasm"],
+            freeDimensionOverrides: {
+              batch_size: 1,
+              batch: 1,
+              num_channels: 3,
+              height: side,
+              width: side,
+            },
+          }),
+        );
+      } catch (error) {
+        const failure = Error(error.message || String(error));
+        failure.retrySingleThread = ort.env.wasm.numThreads > 1;
+        throw failure;
+      }
     }
     sessions = loaded;
   } catch (error) {
@@ -148,11 +157,15 @@ async function predict(bitmap) {
 self.onmessage = async ({ data }) => {
   try {
     if (data.type === "load") {
+      if (!sessions && data.singleThread) ort.env.wasm.numThreads = 1;
       if (!sessions) await load();
-      postMessage({ result: true });
+      postMessage({ result: { threads: ort.env.wasm.numThreads } });
     } else if (data.type === "predict")
       postMessage({ result: await predict(data.bitmap) });
   } catch (error) {
-    postMessage({ error: error.message || String(error) });
+    postMessage({
+      error: error.message || String(error),
+      retrySingleThread: Boolean(error.retrySingleThread),
+    });
   }
 };

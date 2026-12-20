@@ -8,6 +8,8 @@ for (const name of [
   "app.js",
   "scanner.js",
   "worker.js",
+  "bootstrap.js",
+  "isolation-worker.js",
 ]) {
   await copyFile(new URL(name, root), new URL(name, dest));
 }

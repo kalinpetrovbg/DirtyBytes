@@ -42,7 +42,7 @@
             <span class="privacy-icon" aria-hidden="true">✓</span>
             <div>
               <strong>Local processing</strong>
-              <small>AI inference runs in your browser</small>
+              <small id="engineInfo">AI inference runs in your browser</small>
             </div>
           </div>
         </div>
@@ -78,7 +78,7 @@
             <strong>Choose a media folder</strong>
             <p>Read-only scanning of the folder and its subfolders.</p>
             <div class="buttons">
-              <button id="chooseFolder" class="folder-button">
+              <button id="chooseFolder" class="folder-button" disabled>
                 Choose folder
               </button>
             </div>
@@ -148,7 +148,7 @@
               max="1"
               aria-label="Scan progress"
             ></progress>
-            <p id="status" role="status">Choose a folder to begin.</p>
+            <p id="status" role="status">Preparing local scanner…</p>
           </div>
           <div
             class="stats"
@@ -268,6 +268,6 @@
         >
       </footer>
     </main>
-    <script type="module" src="app.js"></script>
+    <script type="module" src="bootstrap.js"></script>
   </body>
 </html>
