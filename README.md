@@ -1,3 +1,5 @@
+<img src="web/dirtybytes.svg" alt="DirtyBytes logo" width="120" />
+
 # DirtyBytes — Local image and video scanner
 
 DirtyBytes detects nudity and sexually explicit content in **both images and videos**, using Falconsai and NudeNet. The two AI models run locally on your device. The browser application and the Windows desktop application never need to upload your media for analysis.
