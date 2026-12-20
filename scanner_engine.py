@@ -44,15 +44,15 @@ class ScanOptions:
 
     def validate(self):
         if not (0 < self.review < self.high <= 1 and 0.25 <= self.nude <= 1):
-            raise ValueError("Използвай 0 < праг за преглед < висок праг ≤ 1 и NudeNet между 0,25 и 1.")
+            raise ValueError("Use 0 < review threshold < high threshold ≤ 1, and NudeNet between 0.25 and 1.")
         if self.limit is not None and self.limit < 1:
-            raise ValueError("Лимитът трябва да е положително цяло число.")
+            raise ValueError("The file limit must be a positive integer.")
         if self.device not in {"auto", "cpu", "gpu"}:
-            raise ValueError("Невалиден режим за устройство.")
+            raise ValueError("Invalid device mode.")
         if self.media not in {"photos", "videos"}:
-            raise ValueError("Избери снимки или видеа.")
+            raise ValueError("Choose images or videos.")
         if self.media == "videos" and self.report_only:
-            raise ValueError("Режимът за видеа копира потвърдените клипове.")
+            raise ValueError("Video mode copies confirmed clips.")
 
     def classify(self, scores):
         classifier_hit = scores.falconsai >= self.review
@@ -104,7 +104,7 @@ def checked_directory(parent, relative):
             pass
         info = parent.lstat()
         if is_reparse(info) or not stat.S_ISDIR(info.st_mode):
-            raise OSError(f"Изходната подпапка не е обикновена директория: {parent}")
+            raise OSError(f"The output subfolder is not a regular directory: {parent}")
     return parent
 
 
@@ -114,7 +114,7 @@ def verify_local_file(path):
     except FileNotFoundError:
         return
     if is_reparse(info) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise OSError(f"Не може да се използва файлът на приложението: {path}")
+        raise OSError(f"Cannot use the application file: {path}")
 
 
 @contextmanager
@@ -129,7 +129,7 @@ def exclusive_scan(metadata):
         try:
             msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError as error:
-            raise OSError("Вече се изпълнява сканиране към тази изходна папка.") from error
+            raise OSError("A scan is already running for this output folder.") from error
         try:
             yield
         finally:
@@ -163,7 +163,7 @@ def open_cache(metadata, source):
         database.execute("INSERT OR IGNORE INTO session VALUES (1, ?)", (identity,))
         saved_source = database.execute("SELECT source_id FROM session WHERE id = 1").fetchone()[0]
         if saved_source != identity:
-            raise ValueError("Изходната папка вече е свързана с друг архив. Избери нова изходна папка.")
+            raise ValueError("The output folder is already associated with another archive. Choose a new output folder.")
         return database
     except BaseException:
         database.close()
@@ -206,9 +206,9 @@ def enumerate_media(source, output, extensions, limit, stop, summary, folder_err
 def signature(path):
     info = path.lstat()
     if is_reparse(info):
-        raise OSError("Пропусната символна връзка или Windows reparse point.")
+        raise OSError("Skipped symbolic link or Windows reparse point.")
     if not stat.S_ISREG(info.st_mode):
-        raise OSError("Пътят не е обикновен файл.")
+        raise OSError("The path is not a regular file.")
     return info.st_size, info.st_mtime_ns
 
 
@@ -236,7 +236,7 @@ def copy_media(source, output, relative, snapshot, *, classification=None, metad
                         pending = staging_path
                     shutil.copy2(original, pending)
                 if signature(original) != snapshot:
-                    raise OSError("Файлът бе променен по време на копиране. Сканирай отново.")
+                    raise OSError("The file changed during copying. Scan again.")
                 # Windows rename publishes the completed copy without overwriting a file.
                 try:
                     pending.rename(target)
@@ -247,7 +247,7 @@ def copy_media(source, output, relative, snapshot, *, classification=None, metad
             if (stat.S_ISREG(info.st_mode) and not is_reparse(info)
                     and info.st_size == snapshot[0] and filecmp.cmp(original, target, shallow=False)):
                 if signature(original) != snapshot:
-                    raise OSError("Файлът бе променен. Сканирай отново.")
+                    raise OSError("The file changed. Scan again.")
                 return "already_present", str(target.relative_to(output))
             target = directory / f"{relative.stem} ({suffix}){relative.suffix}"
             suffix += 1
@@ -268,13 +268,13 @@ def csv_text(value):
 def run_video_scan(source, output, options, stop, progress, classifier_factory):
     summary = ScanSummary(output, options.media)
     started = time.monotonic()
-    progress("Търсене на видеа…", 0, 0)
+    progress("Finding videos…", 0, 0)
     folder_errors = []
     paths = enumerate_media(source, output, VIDEO_EXTENSIONS, options.limit, stop, summary, folder_errors)
     summary.found = len(paths)
     summary.counts["FolderError"] = len(folder_errors)
     if paths:
-        progress("Проверка на видеата…", 0, summary.found)
+        progress("Checking videos…", 0, summary.found)
 
     model = None
     last_progress = 0.0
@@ -288,7 +288,7 @@ def run_video_scan(source, output, options, stop, progress, classifier_factory):
             with closing(video_frames(path, stop)) as frames:
                 for frame in frames:
                     if model is None:
-                        progress("Зареждане на AI моделите…", summary.processed, summary.found)
+                        progress("Loading AI models…", summary.processed, summary.found)
                         model = classifier_factory(options.device)
                         progress(model.backend, summary.processed, summary.found)
                     if stop.is_set():
@@ -299,10 +299,10 @@ def run_video_scan(source, output, options, stop, progress, classifier_factory):
             if stop.is_set():
                 break
             if signature(path) != snapshot:
-                raise OSError("Видеото бе променено по време на сканиране.")
+                raise OSError("The video changed during scanning.")
         except OSError as error:
             if not source.is_dir():
-                raise OSError("Дискът с оригиналите е недостъпен. Свържи го отново и продължи.") from error
+                raise OSError("The source drive is unavailable. Reconnect it and resume.") from error
             summary.counts["Error"] += 1
         else:
             summary.counts["NSFW" if matched else "Normal"] += 1
@@ -316,7 +316,7 @@ def run_video_scan(source, output, options, stop, progress, classifier_factory):
         summary.processed += 1
         now = time.monotonic()
         if now - last_progress >= 0.2 or summary.processed == summary.found:
-            progress(model.backend if model else "Проверка на видеата…", summary.processed, summary.found)
+            progress(model.backend if model else "Checking videos…", summary.processed, summary.found)
             last_progress = now
     summary.cancelled = stop.is_set()
     summary.seconds = time.monotonic() - started
@@ -330,9 +330,9 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier):
     source = options.source.resolve(strict=True)
     output = options.output.resolve()
     if not source.is_dir():
-        raise ValueError("Източникът трябва да е папка.")
+        raise ValueError("The source must be a folder.")
     if source.is_relative_to(output):
-        raise ValueError("Избери изходна папка, различна от източника и неговите родителски папки.")
+        raise ValueError("Choose an output folder different from the source and its parent folders.")
     output.mkdir(parents=True, exist_ok=True)
     if options.media == "videos":
         return run_video_scan(source, output, options, stop, progress, classifier_factory)
@@ -341,7 +341,7 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier):
     summary = ScanSummary(output, options.media, metadata / "results-partial.csv")
     started = time.monotonic()
     with exclusive_scan(metadata), closing(open_cache(metadata, source)) as database:
-        progress("Търсене на снимки…", 0, 0)
+        progress("Finding images…", 0, 0)
         folder_errors = []
         paths = enumerate_media(source, output, EXTENSIONS, options.limit, stop, summary, folder_errors)
         summary.found = len(paths)
@@ -357,7 +357,7 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier):
             abandoned_copy.chmod(stat.S_IWRITE)
             abandoned_copy.unlink()
         model = None
-        backend = "Запазени оценки"
+        backend = "Saved scores"
         last_progress = 0.0
         with temporary_report.open("w", encoding="utf-8-sig", newline="") as report:
             writer = csv.DictWriter(report, fieldnames=REPORT_FIELDS, delimiter=";")
@@ -381,7 +381,7 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier):
                         image = None if saved else read_image(path)
                     except READ_ERRORS as error:
                         if not source.is_dir():
-                            raise OSError("Дискът с оригиналите е недостъпен. Свържи го отново и продължи.") from error
+                            raise OSError("The source drive is unavailable. Reconnect it and resume.") from error
                         row["error"] = str(error)
                     else:
                         if saved:
@@ -389,13 +389,13 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier):
                             summary.cached += 1
                         else:
                             if model is None:
-                                progress("Зареждане на AI моделите…", summary.processed, summary.found)
+                                progress("Loading AI models…", summary.processed, summary.found)
                                 model = classifier_factory(options.device)
                                 backend = model.backend
                             scores = model.predict(image)
                         try:
                             if signature(path) != snapshot:
-                                raise OSError("Снимката бе променена по време на сканиране. Сканирай отново.")
+                                raise OSError("The image changed during scanning. Scan again.")
                             if not saved:
                                 database.execute("""
                                     INSERT OR REPLACE INTO scores (

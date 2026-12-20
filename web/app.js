@@ -1,129 +1,399 @@
-import { classify, fileType, csv } from './scanner.js';
-const $ = id => document.getElementById(id);
-let files=[], rows=[], worker, busy=false, stopped=false, modelReady=false, scoresCache=new WeakMap();
-const mode=()=>document.querySelector('[name=mode]:checked').value;
-const pathOf=file=>file.webkitRelativePath || file.name;
-const selected=()=>files.filter(file=>mode()==='both' || fileType(file)===mode());
-const status=text=>$('status').textContent=text;
-const state=text=>$('state').textContent=text;
-function updateSelection(){
-  const images=files.filter(f=>fileType(f)==='images').length, videos=files.length-images;
-  $('selection').textContent=files.length?`${images} images · ${videos} videos · ${selected().length} selected for scanning`:'No files selected';
-  $('start').disabled=busy||!selected().length;
+import { classify, fileType, csv } from "./scanner.js";
+const $ = (id) => document.getElementById(id);
+let files = [],
+  rows = [],
+  worker,
+  busy = false,
+  stopped = false,
+  modelReady = false,
+  scoresCache = new WeakMap();
+const mode = () => document.querySelector("[name=mode]:checked").value;
+const pathOf = (file) => file.webkitRelativePath || file.name;
+const selected = () =>
+  files.filter((file) => mode() === "both" || fileType(file) === mode());
+const status = (text) => ($("status").textContent = text);
+const state = (text) => ($("state").textContent = text);
+function updateSelection() {
+  const images = files.filter((f) => fileType(f) === "images").length,
+    videos = files.length - images;
+  $("selection").textContent = files.length
+    ? `${images} images · ${videos} videos · ${selected().length} selected for scanning`
+    : "No files selected";
+  $("start").disabled = busy || !selected().length;
 }
-function pick(list){ if(busy)return; files=[...list].filter(fileType); scoresCache=new WeakMap(); rows=[]; render(); updateSelection(); status(files.length?'Ready to scan.':'No supported media files found.'); }
-$('chooseFiles').onclick=()=>$('files').click(); $('chooseFolder').onclick=()=>$('folder').click();
-for(const id of ['files','folder']) $(id).onchange=e=>{pick(e.target.files);e.target.value='';};
-for(const input of document.querySelectorAll('[name=mode]'))input.onchange=updateSelection;
-$('drop').ondragover=e=>{e.preventDefault();if(!busy)$('drop').classList.add('drag');};
-$('drop').ondragleave=()=>$('drop').classList.remove('drag');
-$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('drag');pick(e.dataTransfer.files);};
-function setBusy(value){
-  busy=value;for(const el of document.querySelectorAll('.config input,.config button'))el.disabled=value;
-  $('stop').disabled=!value;updateSelection();render();
+function pick(list) {
+  if (busy) return;
+  files = [...list].filter(fileType);
+  scoresCache = new WeakMap();
+  rows = [];
+  $("progress").value = 0;
+  state("Ready");
+  render();
+  updateSelection();
+  status(files.length ? "Ready to scan." : "No supported media files found.");
 }
-function call(type,bitmap){
-  return new Promise((resolve,reject)=>{
-    try { if(!worker)worker=new Worker(new URL('./worker.js',import.meta.url),{type:'module'}); }
-    catch(e){reject(e);return;}
-    worker.onmessage=({data})=>{if(data.status)status(data.status);else if(data.error)reject(Error(data.error));else resolve(data.result);};
-    worker.onerror=e=>{modelReady=false;worker.terminate();worker=null;reject(Error(e.message||'AI worker failed to start.'));};
-    if(bitmap)worker.postMessage({type,bitmap},[bitmap]);else worker.postMessage({type});
+$("chooseFiles").onclick = () => $("files").click();
+$("chooseFolder").onclick = () => $("folder").click();
+for (const id of ["files", "folder"])
+  $(id).onchange = (e) => {
+    pick(e.target.files);
+    e.target.value = "";
+  };
+for (const input of document.querySelectorAll("[name=mode]"))
+  input.onchange = updateSelection;
+$("drop").ondragover = (e) => {
+  e.preventDefault();
+  if (!busy) $("drop").classList.add("drag");
+};
+$("drop").ondragleave = () => $("drop").classList.remove("drag");
+$("drop").ondrop = (e) => {
+  e.preventDefault();
+  $("drop").classList.remove("drag");
+  pick(e.dataTransfer.files);
+};
+function setBusy(value) {
+  busy = value;
+  for (const el of document.querySelectorAll(".config input,.config button"))
+    el.disabled = value;
+  $("stop").disabled = !value;
+  updateSelection();
+  render();
+}
+function call(type, bitmap) {
+  return new Promise((resolve, reject) => {
+    try {
+      if (!worker)
+        worker = new Worker(new URL("./worker.js", import.meta.url), {
+          type: "module",
+        });
+    } catch (e) {
+      reject(e);
+      return;
+    }
+    worker.onmessage = ({ data }) => {
+      if (data.status) status(data.status);
+      else if (data.error) reject(Error(data.error));
+      else resolve(data.result);
+    };
+    worker.onerror = (e) => {
+      modelReady = false;
+      worker.terminate();
+      worker = null;
+      reject(Error(e.message || "AI worker failed to start."));
+    };
+    if (bitmap) worker.postMessage({ type, bitmap }, [bitmap]);
+    else worker.postMessage({ type });
   });
 }
-function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);}
-const percentage=value=>Number.isFinite(value)?`${(value*100).toFixed(1)}%`:'—';
-function render(){
-  const counts={NSFW:0,Review:0,Normal:0,Error:0};for(const row of rows)counts[row.classification]++;
-  $('processed').textContent=rows.length;$('nsfw').textContent=counts.NSFW;$('reviewCount').textContent=counts.Review;$('normal').textContent=counts.Normal;$('errors').textContent=counts.Error;
-  $('report').disabled=!rows.length;$('copy').disabled=busy||(!counts.NSFW&&!counts.Review)||!window.showDirectoryPicker;
-  const visible=rows.filter(r=>$('filter').value==='All'||r.classification===$('filter').value);
-  const tbody=$('rows');tbody.replaceChildren();
-  if(!visible.length){const tr=tbody.insertRow();const td=tr.insertCell();td.colSpan=5;td.className='empty';td.textContent=rows.length?'No matching results.':'Results will appear here after scanning.';}
-  for(const row of visible.slice(-500)){
-    const tr=tbody.insertRow();const name=tr.insertCell();name.textContent=row.relative_path;name.title=row.error||row.relative_path;
-    const result=tr.insertCell();result.className=row.classification;result.textContent=row.classification;result.title=row.error||row.reason||'';
-    tr.insertCell().textContent=percentage(row.falconsai_nsfw);tr.insertCell().textContent=percentage(row.nudenet_score);
-    const action=tr.insertCell();if(['NSFW','Review'].includes(row.classification)){const button=document.createElement('button');button.textContent='Download';button.className='secondary';button.onclick=()=>download(row.file,row.file.name);action.append(button);}else action.textContent='—';
+function download(blob, name) {
+  const url = URL.createObjectURL(blob),
+    a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+const percentage = (value) =>
+  Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "—";
+function render() {
+  const counts = { NSFW: 0, Review: 0, Normal: 0, Error: 0 };
+  for (const row of rows) counts[row.classification]++;
+  $("processed").textContent = rows.length;
+  $("nsfw").textContent = counts.NSFW;
+  $("reviewCount").textContent = counts.Review;
+  $("normal").textContent = counts.Normal;
+  $("errors").textContent = counts.Error;
+  $("report").disabled = !rows.length;
+  $("copy").disabled =
+    busy || (!counts.NSFW && !counts.Review) || !window.showDirectoryPicker;
+  const visible = rows.filter(
+    (r) =>
+      $("filter").value === "All" || r.classification === $("filter").value,
+  );
+  const tbody = $("rows");
+  tbody.replaceChildren();
+  if (!visible.length) {
+    const tr = tbody.insertRow();
+    const td = tr.insertCell();
+    td.colSpan = 5;
+    td.className = "empty";
+    td.textContent = rows.length
+      ? "No matching results."
+      : "Results will appear here after scanning.";
   }
-  $('resultNote').textContent=visible.length>500?'Showing the latest 500 matching results. The CSV includes all results.':'Images may require review. Videos are flagged when both models confirm a sampled frame.';
+  for (const row of visible.slice(-500)) {
+    const tr = tbody.insertRow();
+    const name = tr.insertCell();
+    name.textContent = row.relative_path;
+    name.title = row.error || row.relative_path;
+    const result = tr.insertCell();
+    result.className = row.classification;
+    result.textContent = row.classification;
+    result.title = row.error || row.reason || "";
+    tr.insertCell().textContent = percentage(row.falconsai_nsfw);
+    tr.insertCell().textContent = percentage(row.nudenet_score);
+    const action = tr.insertCell();
+    if (["NSFW", "Review"].includes(row.classification)) {
+      const button = document.createElement("button");
+      button.textContent = "Download";
+      button.className = "secondary";
+      button.onclick = () => download(row.file, row.file.name);
+      action.append(button);
+    } else action.textContent = "—";
+  }
+  $("resultNote").textContent =
+    visible.length > 500
+      ? "Showing the latest 500 matching results. The CSV includes all results."
+      : "Images may require review. Videos are flagged when both models confirm a sampled frame.";
 }
-$('filter').onchange=render;
-$('report').onclick=()=>download(new Blob([csv(rows)],{type:'text/csv;charset=utf-8'}),'dirtybytes-results.csv');
-$('stop').onclick=()=>{stopped=true;$('stop').disabled=true;status('Stopping after the current inference…');};
-function waitVideo(video,event,action){return new Promise((resolve,reject)=>{
-  const timeout=setTimeout(()=>finish(Error('Video decoding timed out.')),30000);
-  const done=()=>finish(),fail=()=>finish(Error('The browser cannot decode this video.'));
-  function finish(error){clearTimeout(timeout);video.removeEventListener(event,done);video.removeEventListener('error',fail);error?reject(error):resolve();}
-  video.addEventListener(event,done,{once:true});video.addEventListener('error',fail,{once:true});try{action();}catch(e){finish(e);}
-});}
-async function scanVideo(file,options){
-  const video=document.createElement('video');video.preload='auto';video.muted=true;video.playsInline=true;
-  const url=URL.createObjectURL(file);
-  try{
-    await waitVideo(video,'loadeddata',()=>{video.src=url;});
-    if(!Number.isFinite(video.duration)||!video.videoWidth)throw Error('Video duration or dimensions are unavailable.');
-    const last=Math.max(0,video.duration-.04);let best=null;
-    for(let time=0;;time=Math.min(time+3,last)){
-      if(stopped)return null;
-      if(Math.abs(video.currentTime-time)>.001)await waitVideo(video,'seeked',()=>{video.currentTime=time;});
-      status(`${file.name} · ${Math.round(time)}s / ${Math.round(video.duration)}s`);
-      const scores=await call('predict',await createImageBitmap(video));
-      if(classify(scores,options)[0]==='NSFW')return {scores,classification:'NSFW',reason:`both_models_at_${time.toFixed(2)}s`};
-      if(!best||scores.falconsai*scores.nudenet>best.falconsai*best.nudenet)best=scores;
-      if(time>=last)break;
+$("filter").onchange = render;
+$("report").onclick = () =>
+  download(
+    new Blob([csv(rows)], { type: "text/csv;charset=utf-8" }),
+    "dirtybytes-results.csv",
+  );
+$("stop").onclick = () => {
+  stopped = true;
+  $("stop").disabled = true;
+  status("Stopping after the current inference…");
+};
+function waitVideo(video, event, action) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(
+      () => finish(Error("Video decoding timed out.")),
+      30000,
+    );
+    const done = () => finish(),
+      fail = () => finish(Error("The browser cannot decode this video."));
+    function finish(error) {
+      clearTimeout(timeout);
+      video.removeEventListener(event, done);
+      video.removeEventListener("error", fail);
+      error ? reject(error) : resolve();
     }
-    return {scores:best,classification:'Normal',reason:'no_confirmed_frame'};
-  }finally{video.removeAttribute('src');video.load();URL.revokeObjectURL(url);}
+    video.addEventListener(event, done, { once: true });
+    video.addEventListener("error", fail, { once: true });
+    try {
+      action();
+    } catch (e) {
+      finish(e);
+    }
+  });
 }
-function rowFor(file,media,scores,classification,reason){return {file,relative_path:pathOf(file),media,classification,reason,falconsai_nsfw:scores.falconsai,nudenet_score:scores.nudenet,nudenet_label:scores.nudenet_label,falconsai_center:scores.falconsai_center,falconsai_middle:scores.falconsai_middle};}
-$('start').onclick=async()=>{
-  const options={high:Number($('high').value),review:Number($('review').value),nude:Number($('nude').value)};
-  const limit=$('limit').value?Number($('limit').value):Infinity;
-  if(!(options.review>0&&options.review<options.high&&options.high<=1&&options.nude>=.25&&options.nude<=1&&(limit===Infinity||Number.isInteger(limit)&&limit>0))){status('Enter valid thresholds (0 < review < high ≤ 1; NudeNet 0.25–1) and a positive file limit.');return;}
-  if(!window.Worker||!window.OffscreenCanvas||!window.createImageBitmap){status('This browser does not support local media inference. Try a current version of Chrome or Edge.');return;}
-  const queue=selected().slice(0,limit);if(!queue.length)return;
-  rows=[];stopped=false;$('progress').max=queue.length;$('progress').value=0;setBusy(true);state('Scanning');
-  try{
-    if(!modelReady){status('Preparing AI models…');await call('load');modelReady=true;}
-    for(const file of queue){
-      if(stopped)break;
-      const media=fileType(file);status(`Scanning ${pathOf(file)}…`);
-      try{
-        if(media==='videos'){
-          const result=await scanVideo(file,options);if(!result)break;
-          rows.push(rowFor(file,media,result.scores,result.classification,result.reason));
-        }else{
-          let scores=scoresCache.get(file);
-          if(!scores){scores=await call('predict',await createImageBitmap(file));scoresCache.set(file,scores);}
-          const [classification,reason]=classify(scores,options);rows.push(rowFor(file,media,scores,classification,reason));
+async function scanVideo(file, options) {
+  const video = document.createElement("video");
+  video.preload = "auto";
+  video.muted = true;
+  video.playsInline = true;
+  const url = URL.createObjectURL(file);
+  try {
+    await waitVideo(video, "loadeddata", () => {
+      video.src = url;
+    });
+    if (!Number.isFinite(video.duration) || !video.videoWidth)
+      throw Error("Video duration or dimensions are unavailable.");
+    const last = Math.max(0, video.duration - 0.04);
+    let best = null;
+    for (let time = 0; ; time = Math.min(time + 3, last)) {
+      if (stopped) return null;
+      if (Math.abs(video.currentTime - time) > 0.001)
+        await waitVideo(video, "seeked", () => {
+          video.currentTime = time;
+        });
+      status(
+        `${file.name} · ${Math.round(time)}s / ${Math.round(video.duration)}s`,
+      );
+      const scores = await call("predict", await createImageBitmap(video));
+      if (classify(scores, options)[0] === "NSFW")
+        return {
+          scores,
+          classification: "NSFW",
+          reason: `both_models_at_${time.toFixed(2)}s`,
+        };
+      if (
+        !best ||
+        scores.falconsai * scores.nudenet > best.falconsai * best.nudenet
+      )
+        best = scores;
+      if (time >= last) break;
+    }
+    return {
+      scores: best,
+      classification: "Normal",
+      reason: "no_confirmed_frame",
+    };
+  } finally {
+    video.removeAttribute("src");
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+function rowFor(file, media, scores, classification, reason) {
+  return {
+    file,
+    relative_path: pathOf(file),
+    media,
+    classification,
+    reason,
+    falconsai_nsfw: scores.falconsai,
+    nudenet_score: scores.nudenet,
+    nudenet_label: scores.nudenet_label,
+    falconsai_center: scores.falconsai_center,
+    falconsai_middle: scores.falconsai_middle,
+  };
+}
+$("start").onclick = async () => {
+  const options = {
+    high: Number($("high").value),
+    review: Number($("review").value),
+    nude: Number($("nude").value),
+  };
+  const limit = $("limit").value ? Number($("limit").value) : Infinity;
+  if (!(
+    options.review > 0 &&
+    options.review < options.high &&
+    options.high <= 1 &&
+    options.nude >= 0.25 &&
+    options.nude <= 1 &&
+    (limit === Infinity || (Number.isInteger(limit) && limit > 0))
+  )) {
+    status(
+      "Enter valid thresholds (0 < review < high ≤ 1; NudeNet 0.25–1) and a positive file limit.",
+    );
+    return;
+  }
+  if (!window.Worker || !window.OffscreenCanvas || !window.createImageBitmap) {
+    status(
+      "This browser does not support local media inference. Try a current version of Chrome or Edge.",
+    );
+    return;
+  }
+  const queue = selected().slice(0, limit);
+  if (!queue.length) return;
+  rows = [];
+  stopped = false;
+  $("progress").max = queue.length;
+  $("progress").value = 0;
+  setBusy(true);
+  state("Scanning");
+  try {
+    if (!modelReady) {
+      status("Preparing AI models…");
+      await call("load");
+      modelReady = true;
+    }
+    for (const file of queue) {
+      if (stopped) break;
+      const media = fileType(file);
+      status(`Scanning ${pathOf(file)}…`);
+      try {
+        if (media === "videos") {
+          const result = await scanVideo(file, options);
+          if (!result) break;
+          rows.push(
+            rowFor(
+              file,
+              media,
+              result.scores,
+              result.classification,
+              result.reason,
+            ),
+          );
+        } else {
+          let scores = scoresCache.get(file);
+          if (!scores) {
+            scores = await call("predict", await createImageBitmap(file));
+            scoresCache.set(file, scores);
+          }
+          const [classification, reason] = classify(scores, options);
+          rows.push(rowFor(file, media, scores, classification, reason));
         }
-      }catch(error){rows.push({file,relative_path:pathOf(file),media,classification:'Error',error:error.message||String(error)});if(!modelReady)throw error;}
-      $('progress').value=rows.length;render();
+      } catch (error) {
+        rows.push({
+          file,
+          relative_path: pathOf(file),
+          media,
+          classification: "Error",
+          error: error.message || String(error),
+        });
+        if (!modelReady) throw error;
+      }
+      $("progress").value = rows.length;
+      render();
     }
-    state(stopped?'Stopped':'Complete');status(`${stopped?'Stopped':'Finished'} · ${rows.length} of ${queue.length} files processed.`);
-  }catch(error){state('Error');status(error.message||String(error));}
-  finally{setBusy(false);}
+    state(stopped ? "Stopped" : "Complete");
+    status(
+      `${stopped ? "Stopped" : "Finished"} · ${rows.length} of ${queue.length} files processed.`,
+    );
+  } catch (error) {
+    state("Error");
+    status(error.message || String(error));
+  } finally {
+    setBusy(false);
+  }
 };
-$('copy').onclick=async()=>{
-  if(busy)return;
+$("copy").onclick = async () => {
+  if (busy) return;
   let output;
-  try{output=await window.showDirectoryPicker({mode:'readwrite'});}catch(error){if(error.name!=='AbortError')status(error.message);return;}
-  setBusy(true);state('Copying');let copied=0,errors=0;
-  try{
-    for(const row of rows.filter(r=>['NSFW','Review'].includes(r.classification))){
-      try{
-        let folder=await output.getDirectoryHandle(row.classification,{create:true});
-        const parts=row.relative_path.split('/');const name=parts.pop();
-        for(const part of parts)folder=await folder.getDirectoryHandle(part,{create:true});
-        let target=name,suffix=1;const dot=name.lastIndexOf('.');const stem=dot>0?name.slice(0,dot):name,extension=dot>0?name.slice(dot):'';
-        while(true){try{await folder.getFileHandle(target);target=`${stem} (${++suffix})${extension}`;}catch(e){if(e.name==='NotFoundError')break;throw e;}}
-        const handle=await folder.getFileHandle(target,{create:true});const writer=await handle.createWritable();
-        try{await writer.write(row.file);await writer.close();}catch(e){await writer.abort();throw e;}
+  try {
+    output = await window.showDirectoryPicker({ mode: "readwrite" });
+  } catch (error) {
+    if (error.name !== "AbortError") status(error.message);
+    return;
+  }
+  setBusy(true);
+  $("stop").disabled = true;
+  state("Copying");
+  let copied = 0,
+    errors = 0;
+  try {
+    for (const row of rows.filter((r) =>
+      ["NSFW", "Review"].includes(r.classification),
+    )) {
+      try {
+        let folder = await output.getDirectoryHandle(row.classification, {
+          create: true,
+        });
+        const parts = row.relative_path.split("/");
+        const name = parts.pop();
+        for (const part of parts)
+          folder = await folder.getDirectoryHandle(part, { create: true });
+        let target = name,
+          suffix = 1;
+        const dot = name.lastIndexOf(".");
+        const stem = dot > 0 ? name.slice(0, dot) : name,
+          extension = dot > 0 ? name.slice(dot) : "";
+        while (true) {
+          try {
+            await folder.getFileHandle(target);
+            target = `${stem} (${++suffix})${extension}`;
+          } catch (e) {
+            if (e.name === "NotFoundError") break;
+            throw e;
+          }
+        }
+        const handle = await folder.getFileHandle(target, { create: true });
+        const writer = await handle.createWritable();
+        try {
+          await writer.write(row.file);
+          await writer.close();
+        } catch (e) {
+          await writer.abort();
+          throw e;
+        }
         copied++;
-      }catch(error){errors++;status(`Copy failed for ${row.relative_path}: ${error.message}`);}
+      } catch (error) {
+        errors++;
+        status(`Copy failed for ${row.relative_path}: ${error.message}`);
+      }
     }
-    status(`Copied ${copied} flagged files${errors?`; ${errors} copy errors`:''}.`);state('Complete');
-  }finally{setBusy(false);}
+    status(
+      `Copied ${copied} flagged files${errors ? `; ${errors} copy errors` : ""}.`,
+    );
+    state("Complete");
+  } finally {
+    setBusy(false);
+  }
 };
-updateSelection();render();
+updateSelection();
+render();

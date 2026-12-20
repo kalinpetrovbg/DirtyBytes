@@ -138,7 +138,7 @@ class Classifier:
         for name, (_, _, size) in MODELS.items():
             path = MODEL_DIR / name
             if not path.is_file() or path.stat().st_size != size:
-                raise ValueError(f"Липсва моделът {name}. Стартирай Setup.cmd.")
+                raise ValueError(f"Missing model {name}. Run Setup.cmd.")
             self.models[name] = self._load(path, device)
 
     @staticmethod
@@ -156,7 +156,7 @@ class Classifier:
                     model.disable_fallback()
                 return model
         if device == "gpu":
-            raise ValueError(f"DirectML не е достъпен за {path.name}. Избери „Автоматично“ или CPU.")
+            raise ValueError(f"DirectML is unavailable for {path.name}. Choose Automatic or CPU.")
         return ort.InferenceSession(path, sess_options=options, providers=[CPU])
 
     @property
@@ -188,5 +188,5 @@ class Classifier:
                 falcons_middle = self.falcons_score(middle)
         nude, label = max((self.nude_score(view) for view in (image, center, middle)), key=lambda score: score[0])
         if not all(0 <= score <= 1 for score in (falcons, falcons_center, falcons_middle, nude)):
-            raise ValueError("Моделът върна невалиден резултат.")
+            raise ValueError("The model returned an invalid result.")
         return Scores(falcons, nude, label, falcons_center, falcons_middle)

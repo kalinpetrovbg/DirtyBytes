@@ -24,14 +24,14 @@ def frame_image(frame):
 
 
 def reject_external_stream(*_):
-    raise VideoReadError("Видео файлът препраща към външен ресурс.")
+    raise VideoReadError("The video file references an external resource.")
 
 
 def video_frames(path, stop):
     try:
         import av
     except ImportError as error:
-        raise RuntimeError("Липсва библиотеката за видео. Стартирай Setup.cmd.") from error
+        raise RuntimeError("The video library is missing. Run Setup.cmd.") from error
 
     try:
         with path.open("rb") as handle, av.open(
@@ -41,7 +41,7 @@ def video_frames(path, stop):
             stream = next((item for item in container.streams.video
                            if not item.disposition & av.stream.Disposition.attached_pic), None)
             if stream is None:
-                raise VideoReadError("Файлът няма видео поток.")
+                raise VideoReadError("The file has no video stream.")
 
             cadence = 1 / float(stream.average_rate or stream.guessed_rate or 30)
             origin = None
@@ -65,8 +65,8 @@ def video_frames(path, stop):
             if stop.is_set():
                 return
             if last_frame is None:
-                raise VideoReadError("Видеото няма четими кадри.")
+                raise VideoReadError("The video has no readable frames.")
             if last_frame is not sampled_frame:
                 yield frame_image(last_frame)
     except av.error.FFmpegError as error:
-        raise VideoReadError("Видеото не може да се декодира.") from error
+        raise VideoReadError("The video cannot be decoded.") from error

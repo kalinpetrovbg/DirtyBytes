@@ -1,10 +1,23 @@
-import { mkdir, copyFile } from 'node:fs/promises';
-const root = new URL('./', import.meta.url);
-const dest = new URL('dist/', root);
-await mkdir(new URL('runtime/', dest), { recursive: true });
-for (const name of ['index.html', 'style.css', 'app.js', 'scanner.js', 'worker.js']) {
+import { mkdir, copyFile } from "node:fs/promises";
+const root = new URL("./", import.meta.url);
+const dest = new URL("dist/", root);
+await mkdir(new URL("runtime/", dest), { recursive: true });
+for (const name of [
+  "index.html",
+  "style.css",
+  "app.js",
+  "scanner.js",
+  "worker.js",
+]) {
   await copyFile(new URL(name, root), new URL(name, dest));
 }
-for (const name of ['ort.wasm.min.mjs', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']) {
-  await copyFile(new URL(`node_modules/onnxruntime-web/dist/${name}`, root), new URL(`runtime/${name}`, dest));
+for (const name of [
+  "ort.wasm.min.mjs",
+  "ort-wasm-simd-threaded.mjs",
+  "ort-wasm-simd-threaded.wasm",
+]) {
+  await copyFile(
+    new URL(`node_modules/onnxruntime-web/dist/${name}`, root),
+    new URL(`runtime/${name}`, dest),
+  );
 }

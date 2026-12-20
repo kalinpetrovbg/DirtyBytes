@@ -137,7 +137,7 @@ class ScannerTests(unittest.TestCase):
             run_scan(ScanOptions(self.source, self.source.parent))
         self.scan()
         with exclusive_scan(self.output / "_scanner"):
-            with self.assertRaisesRegex(OSError, "Вече"):
+            with self.assertRaisesRegex(OSError, "already running"):
                 self.scan()
 
     def test_source_identity_uses_volume_and_folder(self):

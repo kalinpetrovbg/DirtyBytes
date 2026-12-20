@@ -8,8 +8,8 @@ from tkinter import filedialog, messagebox, ttk
 
 from scanner_engine import ScanOptions, run_scan
 
-DEVICES = {"Автоматично": "auto", "CPU": "cpu", "GPU (DirectML)": "gpu"}
-MEDIA = {"Снимки": "photos", "Видеа": "videos"}
+DEVICES = {"Automatic": "auto", "CPU": "cpu", "GPU (DirectML)": "gpu"}
+MEDIA = {"Images": "photos", "Videos": "videos"}
 
 
 class Desktop:
@@ -21,46 +21,46 @@ class Desktop:
         self.result_directory = None
         self.source = tk.StringVar()
         self.output = tk.StringVar()
-        self.media = tk.StringVar(value="Снимки")
-        self.device = tk.StringVar(value="Автоматично")
+        self.media = tk.StringVar(value="Images")
+        self.device = tk.StringVar(value="Automatic")
         self.limit = tk.StringVar()
         self.high = tk.StringVar(value="0,85")
         self.review = tk.StringVar(value="0,50")
         self.nude = tk.StringVar(value="0,60")
         self.report_only = tk.BooleanVar(value=True)
-        self.status = tk.StringVar(value="Избери източник и изходна папка.")
+        self.status = tk.StringVar(value="Choose a source and output folder.")
         self.inputs = []
 
-        window.title("Локален скенер за снимки и видеа")
+        window.title("Local image and video scanner")
         window.minsize(680, 480)
         window.columnconfigure(0, weight=1)
         window.protocol("WM_DELETE_WINDOW", self.close)
         main = ttk.Frame(window, padding=20)
         main.grid(sticky="nsew")
         main.columnconfigure(0, weight=1)
-        ttk.Label(main, text="Локален скенер за снимки и видеа", font=("Segoe UI", 20, "bold")).grid(sticky="w")
-        ttk.Label(main, text="Откриване на голота и сексуално съдържание с Falconsai и NudeNet.").grid(
+        ttk.Label(main, text="Local image and video scanner", font=("Segoe UI", 20, "bold")).grid(sticky="w")
+        ttk.Label(main, text="Detect nudity and sexual content with Falconsai and NudeNet.").grid(
             sticky="w", pady=(2, 16),
         )
         folders = ttk.Frame(main)
         folders.grid(sticky="ew")
         folders.columnconfigure(1, weight=1)
-        self.folder_field(folders, 0, "Източник", self.source)
-        self.folder_field(folders, 1, "Изходна папка", self.output)
-        ttk.Label(folders, text="Тип файлове").grid(row=2, column=0, sticky="w", padx=(0, 10), pady=4)
+        self.folder_field(folders, 0, "Source", self.source)
+        self.folder_field(folders, 1, "Output folder", self.output)
+        ttk.Label(folders, text="Media type").grid(row=2, column=0, sticky="w", padx=(0, 10), pady=4)
         media_picker = ttk.Combobox(folders, textvariable=self.media, values=tuple(MEDIA), state="readonly", width=15)
         media_picker.grid(row=2, column=1, sticky="w", pady=4)
         media_picker.bind("<<ComboboxSelected>>", self.on_media_changed)
         self.inputs.append(media_picker)
 
-        settings = ttk.LabelFrame(main, text="Настройки", padding=(10, 8))
+        settings = ttk.LabelFrame(main, text="Settings", padding=(10, 8))
         settings.grid(sticky="ew", pady=(12, 8))
         fields = (
-            ("Устройство", self.device),
-            ("Лимит файлове", self.limit),
-            ("Висок праг", self.high),
-            ("Праг за преглед", self.review),
-            ("Праг NudeNet", self.nude),
+            ("Device", self.device),
+            ("File limit", self.limit),
+            ("High threshold", self.high),
+            ("Review threshold", self.review),
+            ("NudeNet threshold", self.nude),
         )
         for column, (label, value) in enumerate(fields):
             ttk.Label(settings, text=label).grid(row=0, column=column, sticky="w", padx=(0, 8))
@@ -71,10 +71,10 @@ class Desktop:
             entry.grid(row=1, column=column, sticky="ew", padx=(0, 8), pady=(4, 6))
             settings.columnconfigure(column, weight=1)
             self.inputs.append(entry)
-        ttk.Label(settings, text="Празен лимит означава целия архив.").grid(
+        ttk.Label(settings, text="Leave the file limit blank to scan the entire archive.").grid(
             row=2, column=0, columnspan=5, sticky="w",
         )
-        self.preview = ttk.Checkbutton(main, text="Само CSV отчет, без копиране", variable=self.report_only)
+        self.preview = ttk.Checkbutton(main, text="CSV report only (no copying)", variable=self.report_only)
         self.preview.grid(sticky="w", pady=(0, 10))
         self.inputs.append(self.preview)
 
@@ -83,27 +83,27 @@ class Desktop:
         ttk.Label(main, textvariable=self.status, wraplength=630, justify="left").grid(sticky="w", pady=(0, 12))
         actions = ttk.Frame(main)
         actions.grid(sticky="w")
-        self.start_button = ttk.Button(actions, text="Сканирай / Продължи", command=self.start)
+        self.start_button = ttk.Button(actions, text="Scan / Resume", command=self.start)
         self.start_button.pack(side="left")
-        self.stop_button = ttk.Button(actions, text="Спри", command=self.cancel, state="disabled")
+        self.stop_button = ttk.Button(actions, text="Stop", command=self.cancel, state="disabled")
         self.stop_button.pack(side="left", padx=8)
-        self.output_button = ttk.Button(actions, text="Отвори резултатите", command=self.open_results, state="disabled")
+        self.output_button = ttk.Button(actions, text="Open results", command=self.open_results, state="disabled")
         self.output_button.pack(side="left")
         window.after(100, self.poll)
 
     def on_media_changed(self, _):
         if MEDIA[self.media.get()] == "videos":
             self.preview.grid_remove()
-            self.start_button.configure(text="Сканирай видеа")
+            self.start_button.configure(text="Scan videos")
         else:
             self.preview.grid()
-            self.start_button.configure(text="Сканирай / Продължи")
+            self.start_button.configure(text="Scan / Resume")
 
     def folder_field(self, parent, row, label, value):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 10), pady=4)
         entry = ttk.Entry(parent, textvariable=value)
         entry.grid(row=row, column=1, sticky="ew", pady=4)
-        button = ttk.Button(parent, text="Избери…", command=lambda: self.choose_folder(value))
+        button = ttk.Button(parent, text="Choose…", command=lambda: self.choose_folder(value))
         button.grid(row=row, column=2, padx=(8, 0), pady=4)
         self.inputs.extend((entry, button))
 
@@ -121,9 +121,9 @@ class Desktop:
         try:
             source, output = self.source.get().strip().strip('"'), self.output.get().strip().strip('"')
             if not (source and output):
-                raise ValueError("Избери източник и изходна папка.")
+                raise ValueError("Choose a source and output folder.")
             if not Path(source).is_absolute() or not Path(output).is_absolute():
-                raise ValueError("Въведи пълни пътища към папките, включително буквата на диска.")
+                raise ValueError("Enter absolute folder paths, including the drive letter.")
             media = MEDIA[self.media.get()]
             options = ScanOptions(
                 source=Path(source),
@@ -138,12 +138,12 @@ class Desktop:
             )
             options.validate()
         except ValueError as error:
-            messagebox.showerror("Провери настройките", str(error), parent=self.window)
+            messagebox.showerror("Check settings", str(error), parent=self.window)
             return
         self.stop = threading.Event()
         self.started = time.monotonic()
         self.progress.configure(value=0, maximum=1)
-        self.status.set("Подготовка…")
+        self.status.set("Preparing…")
         self.set_busy(True)
         threading.Thread(target=self.worker, args=(options,), name="photo-scan").start()
 
@@ -166,8 +166,8 @@ class Desktop:
         if self.stop is not None:
             self.stop.set()
             self.stop_button.state(["disabled"])
-            self.status.set("Спиране след текущия кадър…" if self.media.get() == "Видеа"
-                            else "Спиране след текущата снимка…")
+            self.status.set("Stopping after the current frame…" if self.media.get() == "Videos"
+                            else "Stopping after the current image…")
 
     def close(self):
         if self.stop is None:
@@ -191,7 +191,7 @@ class Desktop:
                 if total:
                     seconds = time.monotonic() - self.started
                     rate = done / max(seconds, 0.1)
-                    speed = f"  •  {rate:.1f} снимки/сек." if done and self.media.get() == "Снимки" else ""
+                    speed = f"  •  {rate:.1f} images/sec." if done and self.media.get() == "Images" else ""
                     self.status.set(f"{done:,} / {total:,}  •  {message}{speed}")
                 else:
                     self.status.set(message)
@@ -201,8 +201,8 @@ class Desktop:
                 self.window.destroy()
                 return
             if event == "error":
-                self.status.set("Сканирането прекъсна. Запазените оценки остават достъпни.")
-                messagebox.showerror("Грешка при сканиране", payload, parent=self.window)
+                self.status.set("Scan interrupted. Saved scores remain available.")
+                messagebox.showerror("Scan error", payload, parent=self.window)
             else:
                 self.result_directory = payload.output
                 self.status.set(summary_text(payload))
@@ -211,19 +211,19 @@ class Desktop:
 
 
 def summary_text(summary):
-    action = "Спряно" if summary.cancelled else "Готово"
+    action = "Stopped" if summary.cancelled else "Complete"
     errors = summary.counts["Error"] + summary.counts["FolderError"] + summary.copies["copy_error"]
     if summary.media == "videos":
         return (
-            f"{action}  •  {summary.processed:,} / {summary.found:,} видеа  •  "
-            f"Копирани {summary.copies['copied']:,}  •  Грешки {errors:,}"
+            f"{action}  •  {summary.processed:,} / {summary.found:,} videos  •  "
+            f"Copied {summary.copies['copied']:,}  •  Errors {errors:,}"
         )
     return (
-        f"{action}  •  {summary.processed:,} / {summary.found:,} снимки  •  "
-        f"{summary.cached:,} от предишни сканирания\n"
-        f"NSFW {summary.counts['NSFW']:,}  •  За преглед {summary.counts['Review']:,}  •  "
-        f"Копирани {summary.copies['copied']:,}  •  Грешки {errors:,}  •  "
-        f"Пропуснати папки с връзки {summary.skipped_links:,}"
+        f"{action}  •  {summary.processed:,} / {summary.found:,} images  •  "
+        f"{summary.cached:,} from previous scans\n"
+        f"NSFW {summary.counts['NSFW']:,}  •  Review {summary.counts['Review']:,}  •  "
+        f"Copied {summary.copies['copied']:,}  •  Errors {errors:,}  •  "
+        f"Skipped linked folders {summary.skipped_links:,}"
     )
 
 

@@ -1,34 +1,201 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Private, local AI scanning for images and video files.">
-  <title>DirtyBytes — Local media scanner</title><link rel="stylesheet" href="style.css">
-</head>
-<body>
-  <header class="top"><a class="brand" href="./"><span class="mark">DB</span> DirtyBytes</a><a class="repo" href="https://github.com/kalinpetrovbg/DirtyBytes">GitHub ↗</a></header>
-  <main>
-    <section class="intro"><div><p class="eyebrow">PRIVATE MEDIA SCANNER</p><h1>Scan images.<br>Scan videos.</h1><p>Find explicit content in your media collection using Falconsai and NudeNet. Your files stay on your device.</p></div><div class="privacy"><span class="dot"></span><div><strong>Local processing</strong><small>AI inference runs in your browser</small></div></div></section>
-    <div class="workspace">
-      <section class="panel config" aria-labelledby="setup"><h2 id="setup">Scan settings</h2><p class="hint">Select media, then set the detection thresholds.</p>
-        <fieldset><legend>Media type</legend><div class="choices">
-          <label><input type="radio" name="mode" value="both" checked><span>Images + videos</span></label>
-          <label><input type="radio" name="mode" value="images"><span>Images</span></label>
-          <label><input type="radio" name="mode" value="videos"><span>Videos</span></label>
-        </div></fieldset>
-        <div id="drop" class="drop"><div class="folder-icon" aria-hidden="true">＋</div><strong>Choose media files</strong><p>Drop files here or select a whole folder.</p><div class="buttons"><button id="chooseFiles" class="secondary">Choose files</button><button id="chooseFolder" class="secondary">Choose folder</button></div><input id="files" type="file" multiple hidden><input id="folder" type="file" webkitdirectory multiple hidden><p id="selection" aria-live="polite">No files selected</p></div>
-        <fieldset><legend>Detection thresholds</legend><div class="thresholds"><label>High<input id="high" type="number" min=".01" max="1" step=".01" value="0.85"></label><label>Review<input id="review" type="number" min=".01" max=".99" step=".01" value="0.50"></label><label>NudeNet<input id="nude" type="number" min=".25" max="1" step=".01" value="0.60"></label></div></fieldset>
-        <label class="limit">File limit (optional)<input id="limit" type="number" min="1" step="1" placeholder="All selected files"></label>
-        <p class="hint">First run downloads approximately 356 MB of models. Video frames are checked every 3 seconds. Decodable formats depend on your browser.</p>
-        <div class="buttons"><button id="start" class="primary" disabled>Start scanning</button><button id="stop" class="secondary" disabled>Stop</button></div>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Private, local AI scanning for images and video files."
+    />
+    <title>DirtyBytes — Local media scanner</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./"><span class="mark">DB</span> DirtyBytes</a
+      ><a class="repo" href="https://github.com/kalinpetrovbg/DirtyBytes"
+        >GitHub ↗</a
+      >
+    </header>
+    <main>
+      <section class="intro">
+        <div>
+          <p class="eyebrow">PRIVATE MEDIA SCANNER</p>
+          <h1>Scan images.<br />Scan videos.</h1>
+          <p>
+            Find explicit content in your media collection using Falconsai and
+            NudeNet. Your files stay on your device.
+          </p>
+        </div>
+        <div class="privacy">
+          <span class="dot"></span>
+          <div>
+            <strong>Local processing</strong
+            ><small>AI inference runs in your browser</small>
+          </div>
+        </div>
       </section>
-      <section class="panel results" aria-labelledby="results"><div class="sectionhead"><h2 id="results">Scan results</h2><span id="state" class="state">Ready</span></div><div class="progress"><progress id="progress" value="0" max="1"></progress><p id="status" role="status">Choose files or a folder to begin.</p></div>
-        <div class="stats"><div><small>Processed</small><strong id="processed">0</strong></div><div class="red"><small>NSFW</small><strong id="nsfw">0</strong></div><div class="amber"><small>Review</small><strong id="reviewCount">0</strong></div><div><small>Normal</small><strong id="normal">0</strong></div><div><small>Errors</small><strong id="errors">0</strong></div></div>
-        <div class="result-actions"><label>Filter <select id="filter"><option>All</option><option>NSFW</option><option>Review</option><option>Normal</option><option>Error</option></select></label><div class="buttons"><button id="report" class="secondary" disabled>Export CSV</button><button id="copy" class="secondary" disabled>Copy flagged files</button></div></div>
-        <div class="table-scroll"><table><thead><tr><th>File</th><th>Result</th><th>Falconsai</th><th>NudeNet</th><th>Action</th></tr></thead><tbody id="rows"><tr><td colspan="5" class="empty">Results will appear here after scanning.</td></tr></tbody></table></div>
-        <p class="hint" id="resultNote">Images may require review. Videos are flagged when both models confirm a sampled frame.</p>
-      </section>
-    </div>
-    <footer><span>Falconsai + NudeNet · ONNX Runtime Web</span><a href="https://github.com/kalinpetrovbg/DirtyBytes#readme">Desktop setup and documentation ↗</a></footer>
-  </main><script type="module" src="app.js"></script>
-</body></html>
+      <div class="workspace">
+        <section class="panel config" aria-labelledby="setup">
+          <h2 id="setup">Scan settings</h2>
+          <p class="hint">Select media, then set the detection thresholds.</p>
+          <fieldset>
+            <legend>Media type</legend>
+            <div class="choices">
+              <label
+                ><input type="radio" name="mode" value="both" checked /><span
+                  >Images + videos</span
+                ></label
+              >
+              <label
+                ><input type="radio" name="mode" value="images" /><span
+                  >Images</span
+                ></label
+              >
+              <label
+                ><input type="radio" name="mode" value="videos" /><span
+                  >Videos</span
+                ></label
+              >
+            </div>
+          </fieldset>
+          <div id="drop" class="drop">
+            <div class="folder-icon" aria-hidden="true">＋</div>
+            <strong>Choose media files</strong>
+            <p>Drop files here or select a whole folder.</p>
+            <div class="buttons">
+              <button id="chooseFiles" class="secondary">Choose files</button
+              ><button id="chooseFolder" class="secondary">
+                Choose folder
+              </button>
+            </div>
+            <input id="files" type="file" multiple hidden /><input
+              id="folder"
+              type="file"
+              webkitdirectory
+              multiple
+              hidden
+            />
+            <p id="selection" aria-live="polite">No files selected</p>
+          </div>
+          <fieldset>
+            <legend>Detection thresholds</legend>
+            <div class="thresholds">
+              <label
+                >High<input
+                  id="high"
+                  type="number"
+                  min=".01"
+                  max="1"
+                  step=".01"
+                  value="0.85" /></label
+              ><label
+                >Review<input
+                  id="review"
+                  type="number"
+                  min=".01"
+                  max=".99"
+                  step=".01"
+                  value="0.50" /></label
+              ><label
+                >NudeNet<input
+                  id="nude"
+                  type="number"
+                  min=".25"
+                  max="1"
+                  step=".01"
+                  value="0.60"
+              /></label>
+            </div>
+          </fieldset>
+          <label class="limit"
+            >File limit (optional)<input
+              id="limit"
+              type="number"
+              min="1"
+              step="1"
+              placeholder="All selected files"
+          /></label>
+          <p class="hint">
+            First run downloads approximately 356 MB of models. Video frames are
+            checked every 3 seconds. Decodable formats depend on your browser.
+          </p>
+          <div class="buttons">
+            <button id="start" class="primary" disabled>Start scanning</button
+            ><button id="stop" class="secondary" disabled>Stop</button>
+          </div>
+        </section>
+        <section class="panel results" aria-labelledby="results">
+          <div class="sectionhead">
+            <h2 id="results">Scan results</h2>
+            <span id="state" class="state">Ready</span>
+          </div>
+          <div class="progress">
+            <progress id="progress" value="0" max="1"></progress>
+            <p id="status" role="status">Choose files or a folder to begin.</p>
+          </div>
+          <div class="stats">
+            <div><small>Processed</small><strong id="processed">0</strong></div>
+            <div class="red">
+              <small>NSFW</small><strong id="nsfw">0</strong>
+            </div>
+            <div class="amber">
+              <small>Review</small><strong id="reviewCount">0</strong>
+            </div>
+            <div><small>Normal</small><strong id="normal">0</strong></div>
+            <div><small>Errors</small><strong id="errors">0</strong></div>
+          </div>
+          <div class="result-actions">
+            <label
+              >Filter
+              <select id="filter">
+                <option>All</option>
+                <option>NSFW</option>
+                <option>Review</option>
+                <option>Normal</option>
+                <option>Error</option>
+              </select></label
+            >
+            <div class="buttons">
+              <button id="report" class="secondary" disabled>Export CSV</button
+              ><button id="copy" class="secondary" disabled>
+                Copy flagged files
+              </button>
+            </div>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Result</th>
+                  <th>Falconsai</th>
+                  <th>NudeNet</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="rows">
+                <tr>
+                  <td colspan="5" class="empty">
+                    Results will appear here after scanning.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="hint" id="resultNote">
+            Images may require review. Videos are flagged when both models
+            confirm a sampled frame.
+          </p>
+        </section>
+      </div>
+      <footer>
+        <span>Falconsai + NudeNet · ONNX Runtime Web</span
+        ><a href="https://github.com/kalinpetrovbg/DirtyBytes#readme"
+          >Desktop setup and documentation ↗</a
+        >
+      </footer>
+    </main>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
