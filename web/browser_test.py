@@ -59,7 +59,7 @@ def run(browser, url, folder):
             expect(page.locator("#state")).to_have_text("Paused")
             page.locator("#pause").click()
         expect(page.locator("#state")).to_have_text("Complete")
-        expect(page.locator("#reviewCount")).to_have_text("2")
+        assert page.locator("#reviewCount").inner_text() == "2", page.locator("#rows").inner_text()
         if not attempt:
             calls = page.evaluate("predictions")
             assert calls >= 5

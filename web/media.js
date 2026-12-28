@@ -22,15 +22,26 @@ export function waitVideo(video, event, action) {
     }
   });
 }
-// A browser may dispatch loadeddata or seeked before a drawable frame is ready.
+// A seek can finish before the compositor replaces its previous frame.
+// Snapshot the decoded frame so the scene check and both models see identical pixels.
 export async function captureFrame(video) {
   for (let attempt = 0; ; attempt++) {
+    let frame;
     try {
-      return await createImageBitmap(video);
+      if (typeof VideoFrame === "undefined") return await createImageBitmap(video);
+      frame = new VideoFrame(video);
+      const age = video.currentTime - frame.timestamp / 1e6;
+      // Low-rate sources can legitimately hold a frame longer than the scan step.
+      if (age < 0.2 || attempt >= 4) return await createImageBitmap(frame);
     } catch (error) {
       if (attempt >= 10 || !video.src || video.error) throw error;
-      await new Promise(resolve => setTimeout(resolve, 16));
+      if (attempt >= 4 && typeof VideoFrame !== "undefined") {
+        try { return await createImageBitmap(video); } catch { /* still decoding */ }
+      }
+    } finally {
+      frame?.close();
     }
+    await new Promise(resolve => setTimeout(resolve, 16));
   }
 }
 

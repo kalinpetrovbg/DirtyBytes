@@ -102,3 +102,21 @@ test("optimized decisions match all 46,656 combinations of six boundary scores",
   assert.ok(calls < count * 6);
   console.log(`Simulated model calls: ${calls} of ${count * 6}`);
 });
+
+test("seek waits for a new frame and releases both snapshots", async () => {
+  const { captureFrame } = await import("./media.js");
+  const original = { VideoFrame: globalThis.VideoFrame, createImageBitmap: globalThis.createImageBitmap };
+  const closed = [];
+  const stamps = [750000, 1000000];
+  try {
+    globalThis.VideoFrame = class {
+      constructor() { this.timestamp = stamps.shift(); }
+      close() { closed.push(this.timestamp); }
+    };
+    globalThis.createImageBitmap = async frame => frame.timestamp;
+    assert.equal(await captureFrame({ currentTime: 1, src: "test" }), 1000000);
+    assert.deepEqual(closed, [750000, 1000000]);
+  } finally {
+    Object.assign(globalThis, original);
+  }
+});
