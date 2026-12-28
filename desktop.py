@@ -7,6 +7,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from config import THRESHOLDS
+from preferences import Preferences, set_theme
 from review import Review, clock
 from scanner_engine import ScanOptions, run_scan
 from video_runtime import VIDEO_INTERVALS
@@ -69,7 +70,10 @@ class Desktop:
         self.status = tk.StringVar(value="Choose a source and output folder.")
         self.inputs = []
 
-        window.title("DirtyBytes v1.3 · Local image and video scanner")
+        window.title("DirtyBytes v1.4 · Local image and video scanner")
+        self.prefs = Preferences()
+        set_theme(window, self.prefs.dark)
+        self.safe = set()
         window.minsize(680, 480)
         window.columnconfigure(0, weight=1)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -96,6 +100,13 @@ class Desktop:
         self.sampling.grid(row=2, column=1, sticky="w", padx=(190, 0))
         self.sampling.grid_remove()
         self.inputs.append(self.sampling)
+        ttk.Label(folders, text="Exclude folders").grid(row=3, column=0, sticky="w")
+        self.exclude = tk.StringVar()
+        excluded = ttk.Entry(folders, textvariable=self.exclude)
+        excluded.grid(row=3, column=1, sticky="ew", pady=4)
+        self.inputs.append(excluded)
+        ttk.Label(folders, text="Comma-separated names or relative paths, e.g. Cache, Work/Private").grid(
+            row=4, column=1, sticky="w")
         settings = ttk.LabelFrame(main, text="Settings", padding=(10, 8))
         settings.grid(sticky="ew", pady=(12, 8))
         fields = (
@@ -137,10 +148,20 @@ class Desktop:
         self.output_button = ttk.Button(actions, text="Open results", command=self.open_results, state="disabled")
         self.output_button.pack(side="left")
         self.flagged = []
+        tools = ttk.Frame(main)
+        tools.grid(sticky="w", pady=8)
+        self.dark = tk.BooleanVar(value=self.prefs.dark)
+        ttk.Checkbutton(tools, text="Dark mode", variable=self.dark, command=self.theme).pack(side="left")
+        ttk.Button(tools, text="History", command=lambda: self.prefs.show(window)).pack(side="left", padx=12)
         self.review_button = ttk.Button(actions, text="Review flagged", state="disabled",
-                                        command=lambda: Review(window, self.flagged))
+                                        command=lambda: Review(window, self.flagged, self.safe))
         self.review_button.pack(side="left", padx=8)
         window.after(100, self.poll)
+
+    def theme(self):
+        self.prefs.dark = self.dark.get()
+        set_theme(self.window, self.prefs.dark)
+        self.prefs.save()
 
     def on_media_changed(self, _):
         if MEDIA[self.media.get()] == "videos":
@@ -176,6 +197,7 @@ class Desktop:
             media = MEDIA[self.media.get()]
             options = ScanOptions(
                 source=Path(source),
+                exclude=tuple(self.exclude.get().split(",")),
                 output=Path(output),
                 high=float(self.high.get().replace(",", ".")),
                 review=float(self.review.get().replace(",", ".")),
@@ -190,6 +212,7 @@ class Desktop:
         except ValueError as error:
             messagebox.showerror("Check settings", str(error), parent=self.window)
             return
+        self.safe = set()
         self.stop = ScanControl()
         self.flagged = []
         self.result_directory = None
@@ -259,6 +282,7 @@ class Desktop:
                 continue
             if event == "finished":
                 self.update_metrics(payload.processed, payload.found)
+                self.prefs.record(payload, clock(self.stop.elapsed())[:-4])
             self.stop = None
             if self.closing:
                 self.window.destroy()

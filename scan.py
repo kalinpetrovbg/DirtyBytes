@@ -20,6 +20,7 @@ def cli(args):
     parser.add_argument("--report-only", action="store_true")
     parser.add_argument("--video-mode", choices=tuple(VIDEO_INTERVALS), default="balanced",
                         help="Quick 10s, balanced 3s (default), deep 1s")
+    parser.add_argument("--exclude", action="append", default=[], help="Skip a folder name or relative path (repeatable)")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--device", choices=("auto", "cpu", "gpu"), default="auto")
     parser.add_argument("--high", type=float, default=THRESHOLDS["high"])

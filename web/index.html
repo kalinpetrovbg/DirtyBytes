@@ -16,10 +16,11 @@
       <a class="brand" href="./"
         ><img src="dirtybytes.svg" alt="" width="44" height="44" />
         <span>Dirty<span class="brand-accent">Bytes</span></span></a
-      ><a class="repo" href="https://github.com/kalinpetrovbg/DirtyBytes"
+      ><nav class="buttons"><button id="theme">Dark mode</button>
+        <button id="historyButton">History</button><a class="repo" href="https://github.com/kalinpetrovbg/DirtyBytes"
         >GitHub ↗</a
       >
-    </header>
+    </nav></header>
     <main>
       <section class="intro">
         <div class="intro-copy">
@@ -121,6 +122,10 @@
           </label>
           <label id="sampling" hidden>Video sampling
             <select id="videoMode"></select>
+          </label>
+          <label class="extra">Exclude folders
+            <input id="exclude" placeholder="Cache, Work/Private" />
+            <small>Comma-separated names or paths relative to the selected folder.</small>
           </label>
           <label class="limit"
             >File limit (optional)<input
@@ -224,7 +229,7 @@
               >Filter
               <select id="filter">
                 <option>All</option>
-                <option>Duplicates</option>
+                <option>Duplicates</option><option>Safe</option>
                 <option>NSFW</option>
                 <option>Review</option>
                 <option>Normal</option>
@@ -238,6 +243,14 @@
               </button>
             </div>
           </div>
+          <div class="refine">
+            <label>File or path<input type="search" id="search" placeholder="Search results" /></label>
+            <label>Falconsai ≥ %<input type="number" id="minF" min="0" max="100" placeholder="0" /></label>
+            <label>NudeNet ≥ %<input type="number" id="minN" min="0" max="100" placeholder="0" /></label>
+            <button id="resetFilters">Reset</button>
+          </div>
+          <div class="buttons" id="selectionTools" hidden><button id="copySelected">Copy selected</button>
+            <button id="clearSelected">Clear selection</button></div>
           <div class="table-scroll">
             <table>
               <thead>
@@ -275,12 +288,18 @@
         </section>
       </div>
       <footer>
-        <span>DirtyBytes v1.3 · Falconsai + NudeNet · ONNX Runtime Web</span
+        <span>DirtyBytes v1.4 · Falconsai + NudeNet · ONNX Runtime Web</span
         ><a href="https://github.com/kalinpetrovbg/DirtyBytes#readme"
           >Desktop setup and documentation ↗</a
         >
       </footer>
     </main>
+    <dialog id="history" aria-label="Scan history">
+      <form method="dialog" class="sectionhead"><h2>Scan history</h2><button>Close</button></form>
+      <p class="hint" id="historyNote">Last 30 scans on this browser. Original model results only.</p>
+      <div class="table-scroll"><table><thead><tr><th>Date</th><th>Status</th><th>Duration</th><th>Files</th><th>NSFW</th><th>Review</th><th>Normal</th><th>Errors</th><th>Duplicates</th></tr></thead>
+      <tbody id="historyRows"></tbody></table></div><button id="clearHistory">Clear history</button>
+    </dialog>
     <dialog id="preview" aria-labelledby="previewName">
       <div class="sectionhead">
         <h2 id="previewName"></h2>

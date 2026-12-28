@@ -166,3 +166,19 @@ test("device loss retries the same prediction once on CPU", async () => {
   assert.deepEqual(loads, ["webgpu", "wasm"]);
   await assert.rejects(engine.run(() => { throw Error("CPU failed"); }), /CPU failed/);
 });
+
+import { allowedPath, matchesFilter } from "./scanner.js";
+
+test("exclusions distinguish directory boundaries and anchored subpaths", () => {
+  const skip = ["cache", "work/private"];
+  assert.equal(allowedPath("root/other/Cache/a.jpg", skip), false);
+  assert.equal(allowedPath("root/work/private/sub/a.jpg", skip), false);
+  assert.equal(allowedPath("root/work/private2/a.jpg", skip), true);
+  assert.equal(allowedPath("root/x/work/private/a.jpg", skip), true);
+});
+test("score filters combine both model minima with a case-insensitive path", () => {
+  const row = {relative_path:"Trip/photo.jpg", falconsai_nsfw:.61, nudenet_score:.5};
+  assert.ok(matchesFilter(row, "trip", 61, 50));
+  assert.ok(!matchesFilter(row, "trip", 61, 51));
+  assert.ok(!matchesFilter(row, "other", 0, 0));
+});

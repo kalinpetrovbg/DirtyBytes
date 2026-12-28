@@ -12,6 +12,7 @@ for (const name of [
   "files.js",
   "duplicates.js",
   "backend.js",
+  "preferences.js",
   "results.js",
   "media.js",
   "preview.js",

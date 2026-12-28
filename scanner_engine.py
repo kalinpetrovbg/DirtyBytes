@@ -45,6 +45,7 @@ class ScanOptions:
     device: str = "auto"
     media: str = "photos"
     video_mode: str = "balanced"
+    exclude: tuple[str, ...] = ()
 
     def validate(self):
         if not (0 < self.review < self.high <= 1 and 0.25 <= self.nude <= 1):
@@ -172,7 +173,8 @@ def open_cache(metadata, source):
         raise
 
 
-def enumerate_media(source, output, extensions, limit, stop, summary, folder_errors):
+def enumerate_media(source, output, extensions, limit, stop, summary, folder_errors, exclude=()):
+    excluded = {item.strip().replace("\\", "/").strip("/").casefold() for item in exclude}
     def on_error(error):
         folder_errors.append((Path(error.filename).relative_to(source), str(error)))
 
@@ -184,7 +186,8 @@ def enumerate_media(source, output, extensions, limit, stop, summary, folder_err
         kept = []
         for name in sorted(directories, key=str.casefold):
             child = folder / name
-            if child == output:
+            if (child == output or name.casefold() in excluded
+                    or child.relative_to(source).as_posix().casefold() in excluded):
                 continue
             try:
                 if is_reparse(child.lstat()):
@@ -313,7 +316,7 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
     with exclusive_scan(metadata), closing(open_cache(metadata, source)) as database:
         progress(f"Finding {kind}…", 0, 0)
         folder_errors = []
-        paths = enumerate_media(source, output, VIDEO_EXTENSIONS if video else EXTENSIONS, options.limit, stop, summary, folder_errors)
+        paths = enumerate_media(source, output, VIDEO_EXTENSIONS if video else EXTENSIONS, options.limit, stop, summary, folder_errors, options.exclude)
         summary.found = len(paths)
         summary.counts["FolderError"] = len(folder_errors)
         temporary_report = metadata / "results.tmp"
@@ -426,7 +429,7 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
                                 falconsai_middle=round(scores.falconsai_middle, 6) if scores.falconsai_middle >= 0 else None,
                             )
                             if on_flag and classification in {"Review", "NSFW"}:
-                                on_flag(path, relative, snapshot, classification, reason, detected)
+                                on_flag(path, relative, snapshot, classification, reason, detected, scores)
                             should_copy = classification == "NSFW" or (not video and classification == "Review")
                             if not options.report_only and should_copy:
                                 row["copy_status"], row["output_path"] = copy_media(

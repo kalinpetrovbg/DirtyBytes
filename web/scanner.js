@@ -54,6 +54,7 @@ export function csv(rows) {
     "duplicate_of",
     "media",
     "classification",
+    "marked_safe",
     "falconsai_nsfw",
     "nudenet_score",
     "nudenet_label",
@@ -106,13 +107,14 @@ export function sceneChanged(previous, pixels) {
 }
 
 export function resultIndex() {
-  const groups = { All: [], Duplicates: [], NSFW: [], Review: [], Normal: [], Error: [] };
+  const groups = { All: [], Safe: [], Duplicates: [], NSFW: [], Review: [], Normal: [], Error: [] };
   return {
     groups,
+    selected: new Set(),
     add(row) {
       groups.All.push(row);
       if (row.duplicate_of) groups.Duplicates.push(row);
-      groups[row.classification].push(row);
+      groups[row.marked_safe ? "Safe" : row.classification].push(row);
     },
   };
 }
@@ -175,4 +177,17 @@ export async function predictViews(image, crops, falcons, nude, options) {
     falconsai: f, falconsai_center: fc, falconsai_middle: fm,
     nudenet: best.score, nudenet_label: best.label,
   };
+}
+
+export function allowedPath(path, exclusions) {
+  const parts = path.split("/").slice(1, -1).map(part => part.toLowerCase());
+  return !exclusions.some(item => item.includes("/")
+    ? (parts.join("/") + "/").startsWith(item + "/")
+    : parts.includes(item));
+}
+
+export function matchesFilter(row, text, falcons, nude) {
+  return (!text || row.relative_path.toLowerCase().includes(text)) &&
+    (!falcons || row.falconsai_nsfw * 100 >= falcons) &&
+    (!nude || row.nudenet_score * 100 >= nude);
 }

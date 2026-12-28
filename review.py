@@ -2,12 +2,13 @@
 import queue
 import threading
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, filedialog, messagebox
+from pathlib import Path
 
 from PIL import Image, ImageFilter, ImageTk
 
 from models_runtime import read_image
-from scanner_engine import signature
+from scanner_engine import signature, copy_media
 from video_runtime import preview_frames
 
 from config import REASONS
@@ -42,7 +43,8 @@ def decode(path, snapshot, detected, stop, frames):
 
 
 class Review:
-    def __init__(self, parent, items):
+    def __init__(self, parent, items, safe=None):
+        self.safe = set() if safe is None else safe
         self.items = items
         self.window = tk.Toplevel(parent)
         self.window.title("DirtyBytes · Flagged files")
@@ -51,7 +53,7 @@ class Review:
         self.stop = threading.Event()
         self.pending = None
         self.list = ttk.Treeview(self.window, columns=("file", "result", "time"), show="headings",
-                                 selectmode="browse", height=6)
+                                 selectmode="extended", height=6)
         for key, title, width in [("file", "File", 355), ("result", "Result", 90), ("time", "Detected at", 120)]:
             self.list.heading(key, text=title)
             self.list.column(key, width=width)
@@ -60,9 +62,17 @@ class Review:
         self.list.grid(row=0, column=0, sticky="ew")
         scroll.grid(row=0, column=1, sticky="ns")
         self.window.columnconfigure(0, weight=1)
-        for i, (_, relative, _, category, _, detected) in enumerate(items):
-            self.list.insert("", "end", iid=str(i), values=(relative, category,
-                                                           clock(detected) if detected is not None else "—"))
+        filters = ttk.Frame(self.window)
+        filters.grid(row=4, column=0, pady=6)
+        self.fields = []
+        for label, width in [("File or path", 18), ("Falconsai ≥ %", 5), ("NudeNet ≥ %", 5)]:
+            ttk.Label(filters, text=label).pack(side="left", padx=4)
+            field = ttk.Entry(filters, width=width)
+            field.pack(side="left")
+            self.fields.append(field)
+        ttk.Button(filters, text="Filter", command=self.refresh).pack(side="left", padx=5)
+        ttk.Label(self.window, text="Ctrl/Shift to select multiple files. Safe applies to this scan only.").grid(
+            row=5, column=0, pady=6)
         self.info = ttk.Label(self.window, wraplength=540)
         self.info.grid(row=1, column=0, pady=8)
         self.view = tk.Label(self.window, background="#101629", foreground="white")
@@ -75,7 +85,67 @@ class Review:
         self.play.pack(side="left", padx=8)
         ttk.Button(actions, text="Close", command=self.close).pack(side="left")
         self.list.bind("<<TreeviewSelect>>", self.select)
-        self.list.selection_set("0")
+        ttk.Button(actions, text="Mark as safe", command=lambda: self.mark(True)).pack(side="left", padx=4)
+        ttk.Button(actions, text="Undo safe", command=lambda: self.mark(False)).pack(side="left")
+        ttk.Button(actions, text="Copy selected", command=self.copy).pack(side="left", padx=4)
+        self.refresh()
+
+    def refresh(self):
+        query, low_f, low_n = [field.get().strip() for field in self.fields]
+        try:
+            f, n = float(low_f or 0), float(low_n or 0)
+            if not (0 <= f <= 100 and 0 <= n <= 100):
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Filter", "Use percentages between 0 and 100.", parent=self.window)
+            return
+        self.cancel()
+        self.list.delete(*self.list.get_children())
+        self.view.configure(image="", text="No matching files")
+        self.info.configure(text="")
+        self.reveal.configure(state="disabled")
+        self.play.configure(state="disabled")
+        for i, item in enumerate(self.items):
+            _, relative, _, category, _, detected, *extra = item
+            if query.casefold() not in str(relative).casefold():
+                continue
+            if extra and (extra[0].falconsai * 100 < f or extra[0].nudenet * 100 < n):
+                continue
+            self.list.insert("", "end", iid=str(i), values=(str(relative), "Safe" if i in self.safe else category,
+                                                           clock(detected) if detected is not None else "—"))
+        visible = self.list.get_children()
+        if visible:
+            self.list.selection_set(visible[0])
+
+    def mark(self, safe):
+        for key in self.list.selection():
+            index = int(key)
+            if safe:
+                self.safe.add(index)
+            else:
+                self.safe.discard(index)
+            self.list.set(key, "result", "Safe" if safe else self.items[index][3])
+
+    def copy(self):
+        selected = [self.items[int(key)] for key in self.list.selection() if int(key) not in self.safe]
+        if not selected:
+            messagebox.showinfo("Copy", "Select at least one file not marked safe.", parent=self.window)
+            return
+        destination = filedialog.askdirectory(parent=self.window, title="Copy selected files to")
+        if not destination:
+            return
+        copied = existing = errors = 0
+        for path, relative, snapshot, category, *_ in selected:
+            try:
+                if signature(path) != snapshot:
+                    raise OSError("File changed")
+                result, _ = copy_media(path.parents[len(relative.parts)-1], Path(destination), relative,
+                                       snapshot, classification=category)
+                copied += result == "copied"
+                existing += result == "already_present"
+            except OSError:
+                errors += 1
+        messagebox.showinfo("Copy", f"Copied {copied} · Already present {existing} · Errors {errors}", parent=self.window)
 
     def cancel(self):
         self.stop.set()
@@ -90,8 +160,10 @@ class Review:
     def select(self, event=None):
         self.cancel()
         self.stop = threading.Event()
+        if not self.list.selection():
+            return
         self.frames = queue.Queue(maxsize=3)
-        path, relative, snapshot, category, reason, self.detected = self.items[int(self.list.selection()[0])]
+        path, relative, snapshot, category, reason, self.detected, *_ = self.items[int(self.list.selection()[0])]
         self.info.configure(text=f"{relative} · {category} · {REASONS[reason]}")
         self.hidden = True
         self.playing = False

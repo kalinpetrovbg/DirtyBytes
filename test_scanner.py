@@ -380,7 +380,30 @@ class ScannerTests(unittest.TestCase):
         self.assertTrue(window.hidden)
         window.reveal.invoke()
         self.assertFalse(window.hidden)
+        window.mark(True)
+        self.assertIn(0, window.safe)
+        window.mark(False)
+        self.assertFalse(window.safe)
         window.close()
+
+    def test_exclude_before_limit(self):
+        for name in ("Cache/x.png", "work/Private/y.png", "work/Private2/z.png"):
+            self.photo(name, 1)
+        result = self.scan(options={"exclude": ("cache", "work/private"), "limit": 1})
+        self.assertEqual(list(rows_from(result)), [str(Path("work/Private2/z.png"))])
+
+    def test_private_history(self):
+        from preferences import Preferences
+        path = self.output / "prefs.json"
+        self.photo("secret.png", 1)
+        result = self.scan()
+        prefs = Preferences(path)
+        prefs.dark = True
+        prefs.record(result, "00:00:02")
+        saved = Preferences(path)
+        self.assertTrue(saved.dark)
+        self.assertEqual(saved.history[0][3:5], [1, 1])
+        self.assertNotIn("secret", path.read_text())
 
     def test_sampling_intervals(self):
         path = self.source / "constant.mp4"

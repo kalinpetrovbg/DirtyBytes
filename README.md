@@ -1,8 +1,15 @@
 <img src="web/dirtybytes.svg" alt="DirtyBytes logo" width="120" />
 
-# DirtyBytes v1.3 — Local image and video scanner
+# DirtyBytes v1.4 — Local image and video scanner
 
 DirtyBytes detects nudity and sexually explicit content in **both images and videos**, using Falconsai and NudeNet. The two AI models run locally on your device. The browser application and the Windows desktop application never need to upload your media for analysis.
+
+## Local settings and review
+
+- Switch between light and dark mode. Each app keeps its own theme and up to 30 scan summaries locally. History contains dates, durations, status and counts without filenames or previews. **Clear history** removes these summaries. Reports and resume data are stored separately.
+- Exclude folders before applying the file limit. Enter comma-separated names or paths relative to the selected root, such as `Private, Work/Archive`. A folder name matches at any depth. Matching ignores case. The Windows CLI accepts repeated `--exclude` options.
+- Filter by path and minimum scores for either model. Use **Mark as safe** to omit a false positive from subsequent copies during this scan. You can undo the decision. The original model scores and scan history remain unchanged. The web CSV includes `marked_safe`. The desktop CSV records the scan before manual review.
+- Use the checkboxes in supported browsers or Ctrl/Shift in **Review flagged** on Windows, then choose **Copy selected**. On Windows, enable report-only mode before scanning to review files before copying. Marking a file safe never removes a copy already made.
 
 ## Exact duplicates
 

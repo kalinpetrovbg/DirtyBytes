@@ -1,4 +1,4 @@
-import { clock, explanation } from "./scanner.js";
+import { matchesFilter, clock, explanation } from "./scanner.js";
 import { download } from "./files.js";
 import { openPreview } from "./preview.js";
 const $ = id => document.getElementById(id);
@@ -6,7 +6,7 @@ const resultPageSize = 500;
 export const resultCards = [...document.querySelectorAll(".stats [data-filter]")];
 const percentage = (value) =>
   Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "—";
-export function renderResults(results, busy, resultPage) {
+export function renderResults(results, busy, resultPage, refresh) {
   const rows = results.groups.All;
   const counts = results.groups;
   $("duplicates").textContent = counts.Duplicates.length === 1 ? "1 duplicate" : counts.Duplicates.length + " duplicates";
@@ -22,7 +22,15 @@ export function renderResults(results, busy, resultPage) {
   for (const card of resultCards) {
     card.setAttribute("aria-pressed", String(card.dataset.filter === filter));
   }
-  const visible = results.groups[filter];
+  const text = $("search").value.trim().toLowerCase();
+  const f = Number($("minF").value), n = Number($("minN").value);
+  const visible = text || f || n ? counts[filter].filter(row => matchesFilter(row, text, f, n)) : counts[filter];
+  function selection() {
+    $("selectionTools").hidden = !results.selected.size;
+    $("copySelected").disabled = busy || !window.showDirectoryPicker;
+    $("copySelected").textContent = "Copy selected (" + results.selected.size + ")";
+  }
+  selection();
   const oldestPage = Math.max(
     0,
     Math.ceil(visible.length / resultPageSize) - 1,
@@ -63,7 +71,7 @@ export function renderResults(results, busy, resultPage) {
     name.title = row.error || row.relative_path;
     const result = tr.insertCell();
     result.className = row.classification;
-    result.textContent = row.classification;
+    result.textContent = row.marked_safe ? "Safe · AI " + row.classification : row.classification;
     const detail = document.createElement("small");
     detail.textContent = row.error || explanation(row.reason);
     if (row.detected_seconds != null)
@@ -73,6 +81,32 @@ export function renderResults(results, busy, resultPage) {
     tr.insertCell().textContent = percentage(row.nudenet_score);
     const action = tr.insertCell();
     if (["NSFW", "Review"].includes(row.classification)) {
+      if (!row.marked_safe && window.showDirectoryPicker) {
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.checked = results.selected.has(row);
+        box.disabled = busy;
+        box.setAttribute("aria-label", "Select " + row.relative_path);
+        box.onchange = () => {
+          if (box.checked) results.selected.add(row);
+          else results.selected.delete(row);
+          selection();
+        };
+        name.prepend(box);
+      }
+      const safe = document.createElement("button");
+      safe.disabled = busy;
+      safe.textContent = row.marked_safe ? "Undo safe" : "Mark as safe";
+      safe.title = "Applies to this scan only";
+      safe.onclick = () => {
+        row.marked_safe = !row.marked_safe;
+        results.selected.delete(row);
+        const snapshot = rows.slice();
+        for (const group of Object.values(counts)) group.length = 0;
+        for (const item of snapshot) results.add(item);
+        refresh();
+      };
+      action.append(safe);
       const preview = document.createElement("button");
       preview.textContent = "Preview";
       preview.className = "secondary";

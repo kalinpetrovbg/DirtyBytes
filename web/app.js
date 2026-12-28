@@ -1,4 +1,5 @@
-import { thresholds, intervals, clock, ScanTimer, classify, fileType, csv, resultIndex, cacheKey } from "./scanner.js";
+import { recordScan } from "./preferences.js";
+import { allowedPath, thresholds, intervals, clock, ScanTimer, classify, fileType, csv, resultIndex, cacheKey } from "./scanner.js";
 import { duplicateIndex } from "./duplicates.js";
 import { scanVideo, scanGif } from "./media.js";
 import { renderResults, resultCards, rowFor } from "./results.js";
@@ -25,12 +26,15 @@ for (const [key, seconds] of Object.entries(intervals)) {
 $("videoMode").value = "balanced";
 
 function render() {
-  resultPage = renderResults(results, busy, resultPage);
+  resultPage = renderResults(results, busy, resultPage, render);
 }
 const mode = () => document.querySelector("[name=mode]:checked").value;
 function selected() {
   const type = mode();
-  return type === "both" ? files : files.filter((file) => fileType(file) === type);
+  const excluded = $("exclude").value.toLowerCase().split(",")
+    .map(x => x.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "")).filter(Boolean);
+  return files.filter(file => (type === "both" || fileType(file) === type)
+    && (!excluded.length || allowedPath(file.path, excluded)));
 }
 const status = (text) => ($("status").textContent = text);
 const state = (text) => ($("state").textContent = text);
@@ -43,12 +47,19 @@ function updateSelection() {
   $("sampling").hidden = mode() === "images";
   const images = files.filter((f) => fileType(f) === "images").length,
     videos = files.length - images;
-  const count = mode() === "both" ? files.length : mode() === "images" ? images : videos;
+  const count = selected().length;
   $("selection").textContent = folderName
     ? `${folderName} · ${images} images · ${videos} videos · ${count} selected for scanning`
     : "No folder selected";
   $("start").disabled = busy || !count;
 }
+$("exclude").oninput = updateSelection;
+for (const key of ["search", "minF", "minN"]) $(key).oninput = () => showResults($("filter").value);
+$("resetFilters").onclick = () => {
+  for (const key of ["search", "minF", "minN"]) $(key).value = "";
+  showResults("All");
+};
+$("clearSelected").onclick = () => { results.selected.clear(); render(); };
 function pick(name, entries) {
   folderName = name;
   files = entries;
@@ -430,10 +441,13 @@ $("start").onclick = async () => {
     $("pause").hidden = true;
     clearInterval(elapsedTimer);
     updateElapsed();
+    recordScan(results.groups, $("scanTime").textContent, $("state").textContent);
     setBusy(false);
   }
 };
-$("copy").onclick = async () => {
+$("copy").onclick = () => startCopy(false);
+$("copySelected").onclick = () => startCopy(true);
+async function startCopy(selectedOnly) {
   if (busy) return;
   let output;
   try {
@@ -452,7 +466,7 @@ $("copy").onclick = async () => {
     errors = 0;
   try {
     for (const row of rows.filter((r) =>
-      ["NSFW", "Review"].includes(r.classification),
+      !r.marked_safe && ["NSFW", "Review"].includes(r.classification) && (!selectedOnly || results.selected.has(r)),
     )) {
       try {
         await copyFile(output, row);

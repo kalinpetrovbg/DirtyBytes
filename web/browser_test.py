@@ -94,6 +94,8 @@ def run(browser, url, folder):
     page.keyboard.press("Escape")
     (folder / "copy.gif").write_bytes((folder / "test.gif").read_bytes())
     page.locator("#folder").set_input_files(folder)
+    page.locator("#theme").click()
+    assert page.evaluate("document.documentElement.classList.contains('dark') !== matchMedia('(prefers-color-scheme: dark)').matches")
     page.select_option("#videoMode", "quick")
     page.locator("#start").click()
     expect(page.locator("#state")).to_have_text("Complete")
@@ -103,6 +105,38 @@ def run(browser, url, folder):
     page.select_option("#filter", "Duplicates")
     expect(page.locator("#rows tr")).to_have_count(1)
     expect(page.locator("#rows")).to_contain_text("Duplicate of")
+    page.locator("#rows").get_by_text("Mark as safe").click()
+    page.select_option("#filter", "Safe")
+    expect(page.locator("#rows")).to_contain_text("Safe · AI Review")
+    page.locator("#minF").fill("90")
+    expect(page.locator("#rows .empty")).to_be_visible()
+    page.locator("#minF").fill("50")
+    page.locator("#rows").get_by_text("Undo safe").click()
+    expect(page.locator("#reviewCount")).to_have_text("2")
+    # Exercise real directory handles in Chromium's origin-private filesystem.
+    page.evaluate("window.showDirectoryPicker = () => navigator.storage.getDirectory()")
+    page.locator("#resetFilters").click()
+    boxes = page.locator("#rows input[type=checkbox]")
+    expect(boxes).to_have_count(2)
+    boxes.first.check()
+    page.locator("#copySelected").click()
+    page.wait_for_function("document.body.innerText.includes('Copied 1 flagged files')")
+    assert page.evaluate("""async () => {
+        async function files(dir) {
+            let count = 0;
+            for await (const entry of dir.values())
+                count += entry.kind === 'directory' ? await files(entry) : 1;
+            return count;
+        }
+        return files(await navigator.storage.getDirectory());
+    }""") == 1
+    page.locator("#rows").get_by_text("Mark as safe").first.click()
+    expect(boxes).to_have_count(1)
+    page.locator("#historyButton").click()
+    expect(page.locator("#historyRows tr")).to_have_count(4)
+    assert "test.gif" not in page.evaluate("localStorage.getItem('dirtybytes.history')")
+    page.locator("#clearHistory").click()
+    expect(page.locator("#historyRows")).to_contain_text("No scans recorded")
 
 
 if __name__ == "__main__":
