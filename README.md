@@ -10,11 +10,12 @@ DirtyBytes detects nudity and sexually explicit content in **both images and vid
 
 - Scan **images, videos, or both** in a single session. Images are selected by default. Choose a folder to scan its supported media, including all subfolders. In Chrome and Edge, the directory picker requests read-only access. Other browsers may display an upload permission prompt for folder selection; the files are processed locally.
 - Both AI models run in the browser using ONNX Runtime Web. DirtyBytes automatically uses up to four CPU threads when supported, with a single-thread fallback. The first run downloads approximately 356 MB of models; browser caching may speed up subsequent runs.
-- Images are classified as `NSFW`, `Review`, or `Normal`. Videos are checked at the start, every three seconds, and near the end. A video is flagged as `NSFW` when both models confirm a sampled frame.
+- Both images and videos can be `NSFW`, `Review`, or `Normal`. A single Review frame keeps the file in Review unless both models confirm the same frame. GIF frames are checked in sequence until confirmation. Browsers without GIF frame decoding report an error.
+- Stop cancels model preparation. During inference it stops after the current prediction. The table updates in batches while scanning.
 - Adjust the detection thresholds and optionally limit the number of files to scan. The elapsed-time counter displays scan duration, including model preparation.
 - Select a result card to filter the live results table by category, or select Processed to show all results. Export a CSV report, download flagged files individually, or copy flagged originals to a selected folder in browsers supporting the File System Access API.
 
-Use a current version of Chrome or Edge for the best folder-access experience. Image and video decoding depends on the browser and operating system. Files that cannot be decoded appear as errors in the report. The browser version uses CPU WebAssembly, requires enough memory to load both models, and retains image scores for the current folder selection. The desktop edition supports additional codecs, DirectML GPU acceleration, and persistent scan resumption.
+Use a current version of Chrome or Edge for the best folder-access experience. Image and video decoding depends on the browser and operating system. Files that cannot be decoded appear as errors in the report. The browser version uses CPU WebAssembly, requires enough memory to load both models, and retains image and video results for the current folder selection only. The desktop edition supports additional codecs, DirectML GPU acceleration, and persistent scan resumption.
 
 ## Windows desktop application
 
@@ -30,17 +31,29 @@ Standalone application for Windows 10/11 (x64). It processes images and video fr
 
 ### Video scanning
 
-Select Videos as the file type, choose the source and output folders, and start the video scan. DirtyBytes recursively scans video files, checking the first frame, a frame every three seconds, and the final frame if it falls between samples. If both models confirm a frame, it copies the entire original video into the selected folder while preserving the original subfolder structure.
+Both apps check the start and end of a clip and use the following sampling modes.
 
-Only copies of confirmed videos are stored in this mode. When run again, the scanner starts video traversal from the beginning and recognizes existing identical copies. Supported formats are MP4, MOV, M4V, 3GP, 3G2, MKV, WebM, AVI, MPG, MPEG, TS, M2TS, MTS, WMV, FLV, OGV and VOB.
+| Mode | Regular interval | Extra frames at abrupt scene changes |
+| --- | --- | --- |
+| Quick | 10 seconds | No |
+| Balanced (default) | 3 seconds | Yes |
+| Deep | 1 second | Yes |
+
+Scene detection compares small color previews of consecutive decoded frames on desktop and previews every 250 ms on the web. Large color changes trigger extra model checks. Sampling can still miss short or subtle changes. Deep takes longer. Analysis ends at the first confirmed NSFW frame.
+
+Desktop saves video results in `_scanner/videos.csv` or `_scanner/videos-partial.csv` when stopped. Leave report-only enabled to avoid copying. With copying enabled, only confirmed videos are copied, preserving the original subfolders. Review videos remain listed in the report.
+
+Use the same source and output to resume. Desktop caches completed videos and GIFs in SQLite. Changing the file size, modification time, models, thresholds or video mode invalidates the corresponding result. Interrupted files are checked again. The cache and CSV contain filenames and model scores. Keep the output folder private.
+
+Supported formats are MP4, MOV, M4V, 3GP, 3G2, MKV, WebM, AVI, MPG, MPEG, TS, M2TS, MTS, WMV, FLV, OGV and VOB.
 
 ### Image results and resumption
 
 - `NSFW\` contains copies when both models agree. `Review\` contains copies with consistent Falconsai scores on the original and cropped views, or a very high NudeNet score alone. Subfolders preserve the archive structure. Different files with the same name receive a suffix such as `(2)`.
 - The CSV records each category, the `reason` for classification, model scores, copy status, and errors. `Normal` indicates insufficient evidence to flag a file at the chosen thresholds. Examine both false positives and missed detections when tuning thresholds.
 - Stop finishes the current image and writes a partial report to `_scanner\results-partial.csv`. Reconnect the drive if it was removed and select the same source and output folders. When Windows identifies the same volume, changing the drive letter preserves access to the existing scores.
-- Changing thresholds recalculates categories from saved scores. The first scan after an analysis update generates scores for the new version. Existing copies remain on disk. Choose a new output folder to create a separate set of copies under the updated rules.
-- Supported formats include JPEG, PNG, WebP, BMP, TIFF, GIF, HEIC/HEIF and AVIF. For animated and multipage files, the default frame opened by the decoder is analyzed. When a file is flagged, the entire original file is copied. Unreadable images are recorded in the report. Symbolic links and Windows reparse points, including cloud placeholders, are skipped.
+- Changing thresholds recalculates still image categories from saved scores and rescans GIFs. The first scan after an analysis update generates scores for the new version. Existing copies remain on disk. Choose a new output folder to create a separate set of copies under the updated rules.
+- Supported formats include JPEG, PNG, WebP, BMP, TIFF, GIF, HEIC/HEIF and AVIF. GIFs are checked frame by frame until confirmed. Other animated and multipage formats use the default frame. When a file is flagged, the entire original file is copied. Unreadable images are recorded in the report. Symbolic links and Windows reparse points, including cloud placeholders, are skipped.
 
 ### Thresholds and device selection
 
@@ -54,7 +67,7 @@ Automatic device selection uses DirectML if a compatible graphics card is availa
 Set-Location C:\Python\DirtyBytes
 py -3.14 -I scan.py --cli 'E:\Photos' 'D:\Photo Scan' --report-only --limit 500
 py -3.14 -I scan.py --cli 'E:\Photos' 'D:\Photo Scan' --device auto
-py -3.14 -I scan.py --cli 'E:\Videos' 'D:\Video Scan' --media videos
+py -3.14 -I scan.py --cli 'E:\Videos' 'D:\Video Scan' --media videos --video-mode balanced --report-only
 py -3.14 -I test_scanner.py -v
 ```
 
@@ -64,6 +77,7 @@ The browser application lives in `web/`. Install its pinned dependencies, build 
 
 ```powershell
 npm ci --prefix web
+npm test --prefix web
 node web/build.mjs
 py -m http.server 8000 --directory web/dist
 ```

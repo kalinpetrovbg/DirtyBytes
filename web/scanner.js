@@ -132,3 +132,41 @@ export function csv(rows) {
     ].join("\r\n")
   );
 }
+
+export const intervals = { quick: 10, balanced: 3, deep: 1 };
+
+export function strongest(best, scores, options, position) {
+  const [classification, reason] = classify(scores, options);
+  const rank = { Normal: 0, Review: 1, NSFW: 2 };
+  if (best) {
+    if (rank[best.classification] > rank[classification]) return best;
+    if (best.classification === classification &&
+        best.scores.falconsai * best.scores.nudenet >= scores.falconsai * scores.nudenet)
+      return best;
+  }
+  return { scores, classification, reason: reason + "_at_" + position };
+}
+
+export function sceneChanged(previous, pixels) {
+  if (!previous) return false;
+  let difference = 0;
+  for (let i = 0; i < pixels.length; i++) {
+    if (i % 4 !== 3) difference += Math.abs(previous[i] - pixels[i]);
+  }
+  return difference >= 35 * pixels.length * 0.75;
+}
+
+export function resultIndex() {
+  const groups = { All: [], NSFW: [], Review: [], Normal: [], Error: [] };
+  return {
+    groups,
+    add(row) {
+      groups.All.push(row);
+      groups[row.classification].push(row);
+    },
+  };
+}
+
+export function cacheKey(file, options, sequence) {
+  return JSON.stringify([file.size, file.lastModified, sequence ? options : null]);
+}

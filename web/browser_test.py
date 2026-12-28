@@ -1,0 +1,80 @@
+"""Run after building web/dist. Use real browser decoders with deterministic model results."""
+import functools
+import http.server
+import os
+import subprocess
+import tempfile
+import threading
+from pathlib import Path
+
+from PIL import Image
+from playwright.sync_api import expect, sync_playwright
+
+
+def run(browser, url, folder):
+    page = browser.new_page(service_workers="block")
+    page.set_default_timeout(10000)
+    page.on("pageerror", lambda error: print(error))
+    page.add_init_script("""
+        window.showDirectoryPicker = undefined;
+        window.predictions = 0;
+        window.terminations = 0;
+        window.Worker = class {
+          terminate() { window.terminations++; }
+          postMessage({type, bitmap}) {
+            if (type === 'load') {
+              if (window.terminations) this.onmessage({data: {result: {threads: 1}}});
+              return;
+            }
+            window.predictions++;
+            const ctx = new OffscreenCanvas(1,1).getContext('2d');
+            ctx.drawImage(bitmap, 0, 0, 1, 1);
+            bitmap.close();
+            const bright = ctx.getImageData(0,0,1,1).data[0] > 200;
+            const result = {falconsai: bright ? 0.6 : 0.1, nudenet: 0.1,
+                            falconsai_center: 0.9, falconsai_middle: 0.7};
+            this.onmessage({data: {result}});
+          }
+        };
+    """)
+    page.add_init_script("sessionStorage.setItem('dirtybytes-isolation-reload', '1')")
+    page.goto(url)
+    expect(page.locator("#chooseFolder")).to_be_enabled()
+    page.locator('input[value="both"] + span').click()
+    page.locator("#folder").set_input_files(folder)
+    page.locator("#start").click()
+    page.locator("#stop").click()
+    expect(page.locator("#state")).to_have_text("Stopped")
+    assert page.evaluate("terminations") == 1
+    for attempt in range(2):
+        page.locator("#start").click()
+        expect(page.locator("#state")).to_have_text("Complete")
+        expect(page.locator("#reviewCount")).to_have_text("2")
+        if not attempt:
+            calls = page.evaluate("predictions")
+            assert calls >= 5
+        else:
+            assert page.evaluate("predictions") == calls
+    page.select_option("#videoMode", "quick")
+    page.locator("#start").click()
+    expect(page.locator("#state")).to_have_text("Complete")
+    expect(page.locator("#normal")).to_have_text("1")
+    expect(page.locator("#reviewCount")).to_have_text("1")
+
+
+if __name__ == "__main__":
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=Path(__file__).parent / "dist")
+    with tempfile.TemporaryDirectory() as temp, http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        folder = Path(temp)
+        Image.new("RGB", (32, 32), "black").save(
+            folder / "test.gif", save_all=True, duration=300,
+            append_images=[Image.new("RGB", (32, 32), "white")])
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=64x48:r=8:d=4",
+                        "-vf", "drawbox=color=white:t=fill:enable='between(t,1,1.75)'",
+                        "-c:v", "libvpx", str(folder / "test.webm")], check=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"))
+            run(browser, f"http://127.0.0.1:{server.server_port}", folder)
+            browser.close()
+        server.shutdown()

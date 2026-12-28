@@ -1,8 +1,10 @@
-import { classify, fileType, csv } from "./scanner.js";
+import { classify, fileType, csv, strongest, intervals, sceneChanged, resultIndex, cacheKey } from "./scanner.js";
 const $ = (id) => document.getElementById(id);
 let files = [],
   folderName = "",
-  rows = [],
+  results = resultIndex(),
+  rows = results.groups.All,
+  cancelLoad,
   worker,
   busy = false,
   stopped = false,
@@ -12,8 +14,10 @@ let files = [],
 const resultPageSize = 500;
 const resultCards = [...document.querySelectorAll(".stats [data-filter]")];
 const mode = () => document.querySelector("[name=mode]:checked").value;
-const selected = () =>
-  files.filter((file) => mode() === "both" || fileType(file) === mode());
+function selected() {
+  const type = mode();
+  return type === "both" ? files : files.filter((file) => fileType(file) === type);
+}
 const status = (text) => ($("status").textContent = text);
 const state = (text) => ($("state").textContent = text);
 function showElapsed(milliseconds) {
@@ -30,18 +34,21 @@ function showElapsed(milliseconds) {
   time.dateTime = `PT${seconds}S`;
 }
 function updateSelection() {
+  $("sampling").hidden = mode() === "images";
   const images = files.filter((f) => fileType(f) === "images").length,
     videos = files.length - images;
+  const count = mode() === "both" ? files.length : mode() === "images" ? images : videos;
   $("selection").textContent = folderName
-    ? `${folderName} · ${images} images · ${videos} videos · ${selected().length} selected for scanning`
+    ? `${folderName} · ${images} images · ${videos} videos · ${count} selected for scanning`
     : "No folder selected";
-  $("start").disabled = busy || !selected().length;
+  $("start").disabled = busy || !count;
 }
 function pick(name, entries) {
   folderName = name;
   files = entries;
   scoresCache = new WeakMap();
-  rows = [];
+  results = resultIndex();
+  rows = results.groups.All;
   resultPage = 0;
   $("progress").value = 0;
   showElapsed(0);
@@ -132,7 +139,7 @@ for (const input of document.querySelectorAll("[name=mode]"))
   input.onchange = updateSelection;
 function setBusy(value) {
   busy = value;
-  for (const el of document.querySelectorAll(".config input,.config button"))
+  for (const el of document.querySelectorAll(".config input,.config button,.config select"))
     el.disabled = value;
   $("stop").disabled = !value;
   updateSelection();
@@ -148,6 +155,13 @@ function call(type, bitmap, singleThread = false) {
     } catch (e) {
       reject(e);
       return;
+    }
+    if (type === "load") {
+      cancelLoad = () => {
+        worker?.terminate();
+        worker = null;
+        reject(new DOMException("Stopped", "AbortError"));
+      };
     }
     worker.onmessage = ({ data }) => {
       if (data.status) status(data.status);
@@ -202,23 +216,20 @@ function download(blob, name) {
 const percentage = (value) =>
   Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "—";
 function render() {
-  const counts = { NSFW: 0, Review: 0, Normal: 0, Error: 0 };
-  for (const row of rows) counts[row.classification]++;
+  const counts = results.groups;
   $("processed").textContent = rows.length;
-  $("nsfw").textContent = counts.NSFW;
-  $("reviewCount").textContent = counts.Review;
-  $("normal").textContent = counts.Normal;
-  $("errors").textContent = counts.Error;
+  $("nsfw").textContent = counts.NSFW.length;
+  $("reviewCount").textContent = counts.Review.length;
+  $("normal").textContent = counts.Normal.length;
+  $("errors").textContent = counts.Error.length;
   $("report").disabled = !rows.length;
   $("copy").disabled =
-    busy || (!counts.NSFW && !counts.Review) || !window.showDirectoryPicker;
+    busy || (!counts.NSFW.length && !counts.Review.length) || !window.showDirectoryPicker;
   const filter = $("filter").value;
   for (const card of resultCards) {
     card.setAttribute("aria-pressed", String(card.dataset.filter === filter));
   }
-  const visible = rows.filter(
-    (r) => filter === "All" || r.classification === filter,
-  );
+  const visible = results.groups[filter];
   const oldestPage = Math.max(
     0,
     Math.ceil(visible.length / resultPageSize) - 1,
@@ -295,6 +306,7 @@ $("report").onclick = () =>
   );
 $("stop").onclick = () => {
   stopped = true;
+  cancelLoad?.();
   $("stop").disabled = true;
   status("Stopping after the current inference…");
 };
@@ -335,40 +347,65 @@ async function scanVideo(file, options) {
       throw Error("Video duration or dimensions are unavailable.");
     const last = Math.max(0, video.duration - 0.04);
     let best = null;
-    for (let time = 0; ; time = Math.min(time + 3, last)) {
+    const interval = intervals[options.sampling];
+    const step = options.sampling === "quick" ? interval : 0.25;
+    const context = new OffscreenCanvas(32, 18).getContext("2d", { willReadFrequently: true });
+    let previous;
+    for (let time = 0; ; time = Math.min(time + step, last)) {
       if (stopped) return null;
       if (Math.abs(video.currentTime - time) > 0.001)
         await waitVideo(video, "seeked", () => {
           video.currentTime = time;
         });
+      if (stopped) return null;
+      if (options.sampling !== "quick") {
+        context.drawImage(video, 0, 0, 32, 18);
+        const pixels = context.getImageData(0, 0, 32, 18).data;
+        const changed = sceneChanged(previous, pixels);
+        previous = pixels;
+        if (!changed && time < last && time % interval !== 0) continue;
+      }
       status(
         `${file.name} · ${Math.round(time)}s / ${Math.round(video.duration)}s`,
       );
       const scores = await call("predict", await createImageBitmap(video));
-      if (classify(scores, options)[0] === "NSFW")
-        return {
-          scores,
-          classification: "NSFW",
-          reason: `both_models_at_${time.toFixed(2)}s`,
-        };
-      if (
-        !best ||
-        scores.falconsai * scores.nudenet > best.falconsai * best.nudenet
-      )
-        best = scores;
-      if (time >= last) break;
+      best = strongest(best, scores, options, time.toFixed(2) + "s");
+      if (best.classification === "NSFW" || time >= last) break;
     }
-    return {
-      scores: best,
-      classification: "Normal",
-      reason: "no_confirmed_frame",
-    };
+    return stopped ? null : best;
   } finally {
     video.removeAttribute("src");
     video.load();
     URL.revokeObjectURL(url);
   }
 }
+async function scanGif(file, options) {
+  if (!globalThis.ImageDecoder || !(await ImageDecoder.isTypeSupported("image/gif")))
+    throw Error("GIF frame decoding unavailable. Use the desktop scanner.");
+  const decoder = new ImageDecoder({ type: "image/gif", data: file.stream() });
+  try {
+    await decoder.completed;
+    await decoder.tracks.ready;
+    const count = decoder.tracks.selectedTrack?.frameCount;
+    if (!count) throw Error("No readable GIF frames.");
+    let best = null;
+    for (let i = 0; i < count; i++) {
+      if (stopped) return null;
+      const { image } = await decoder.decode({ frameIndex: i });
+      try {
+        const scores = await call("predict", await createImageBitmap(image));
+        best = strongest(best, scores, options, "frame_" + (i + 1));
+      } finally {
+        image.close();
+      }
+      if (best.classification === "NSFW") break;
+    }
+    return stopped ? null : best;
+  } finally {
+    decoder.close();
+  }
+}
+
 function rowFor(file, path, media, scores, classification, reason) {
   return {
     file,
@@ -385,6 +422,7 @@ function rowFor(file, path, media, scores, classification, reason) {
 }
 $("start").onclick = async () => {
   const options = {
+    sampling: $("videoMode").value,
     high: Number($("high").value),
     review: Number($("review").value),
     nude: Number($("nude").value),
@@ -411,7 +449,8 @@ $("start").onclick = async () => {
   }
   const queue = selected().slice(0, limit);
   if (!queue.length) return;
-  rows = [];
+  results = resultIndex();
+  rows = results.groups.All;
   resultPage = 0;
   stopped = false;
   $("progress").max = queue.length;
@@ -425,49 +464,37 @@ $("start").onclick = async () => {
   try {
     if (!modelReady) {
       status("Preparing AI models…");
-      await prepareModels();
+      try {
+        await prepareModels();
+      } finally {
+        cancelLoad = null;
+      }
     }
+    let lastRender = 0;
     for (const entry of queue) {
       if (stopped) break;
       const media = fileType(entry);
       status(`Scanning ${entry.path}…`);
       try {
         const file = await entry.getFile();
-        if (media === "videos") {
-          const result = await scanVideo(file, options);
-          if (!result) break;
-          rows.push(
-            rowFor(
-              file,
-              entry.path,
-              media,
-              result.scores,
-              result.classification,
-              result.reason,
-            ),
-          );
-        } else {
-          const cached = scoresCache.get(entry);
-          let scores =
-            cached?.size === file.size &&
-            cached.lastModified === file.lastModified
-              ? cached.scores
-              : undefined;
-          if (!scores) {
-            scores = await call("predict", await createImageBitmap(file));
-            scoresCache.set(entry, {
-              size: file.size,
-              lastModified: file.lastModified,
-              scores,
-            });
-          }
-          const [classification, reason] = classify(scores, options);
-          rows.push(
-            rowFor(file, entry.path, media, scores, classification, reason),
-          );
+        const gif = /\.gif$/i.test(file.name);
+        const sequence = media === "videos" || gif;
+        const key = cacheKey(file, options, sequence);
+        const cached = scoresCache.get(entry);
+        let result = cached?.key === key ? cached.result : null;
+        if (!result) {
+          if (media === "videos") result = await scanVideo(file, options);
+          else if (gif) result = await scanGif(file, options);
+          else result = { scores: await call("predict", await createImageBitmap(file)) };
+          if (!result || stopped) break;
+          scoresCache.set(entry, { key, result });
         }
+        const [classification, reason] = sequence
+          ? [result.classification, result.reason]
+          : classify(result.scores, options);
+        results.add(rowFor(file, entry.path, media, result.scores, classification, reason));
       } catch (error) {
-        rows.push({
+        results.add({
           relative_path: entry.path,
           media,
           classification: "Error",
@@ -476,15 +503,19 @@ $("start").onclick = async () => {
         if (!modelReady) throw error;
       }
       $("progress").value = rows.length;
-      render();
+      if (performance.now() - lastRender >= 250) {
+        render();
+        lastRender = performance.now();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
     }
     state(stopped ? "Stopped" : "Complete");
     status(
       `${stopped ? "Stopped" : "Finished"} · ${rows.length} of ${queue.length} files processed.`,
     );
   } catch (error) {
-    state("Error");
-    status(error.message || String(error));
+    state(stopped ? "Stopped" : "Error");
+    status(stopped ? "Stopped." : error.message || String(error));
   } finally {
     clearInterval(elapsedTimer);
     updateElapsed();

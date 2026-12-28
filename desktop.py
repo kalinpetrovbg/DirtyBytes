@@ -7,8 +7,10 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from scanner_engine import ScanOptions, run_scan
+from video_runtime import VIDEO_INTERVALS
 
 DEVICES = {"Automatic": "auto", "CPU": "cpu", "GPU (DirectML)": "gpu"}
+MODES = {f"{name.title()} · {seconds} s": name for name, seconds in VIDEO_INTERVALS.items()}
 MEDIA = {"Images": "photos", "Videos": "videos"}
 
 
@@ -22,6 +24,7 @@ class Desktop:
         self.source = tk.StringVar()
         self.output = tk.StringVar()
         self.media = tk.StringVar(value="Images")
+        self.video_mode = tk.StringVar(value="Balanced · 3 s")
         self.device = tk.StringVar(value="Automatic")
         self.limit = tk.StringVar()
         self.high = tk.StringVar(value="0,85")
@@ -53,6 +56,11 @@ class Desktop:
         media_picker.bind("<<ComboboxSelected>>", self.on_media_changed)
         self.inputs.append(media_picker)
 
+        self.sampling = ttk.Combobox(folders, textvariable=self.video_mode,
+                                     values=tuple(MODES), state="readonly", width=15)
+        self.sampling.grid(row=2, column=1, sticky="w", padx=(190, 0))
+        self.sampling.grid_remove()
+        self.inputs.append(self.sampling)
         settings = ttk.LabelFrame(main, text="Settings", padding=(10, 8))
         settings.grid(sticky="ew", pady=(12, 8))
         fields = (
@@ -93,11 +101,9 @@ class Desktop:
 
     def on_media_changed(self, _):
         if MEDIA[self.media.get()] == "videos":
-            self.preview.grid_remove()
-            self.start_button.configure(text="Scan videos")
+            self.sampling.grid()
         else:
-            self.preview.grid()
-            self.start_button.configure(text="Scan / Resume")
+            self.sampling.grid_remove()
 
     def folder_field(self, parent, row, label, value):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 10), pady=4)
@@ -132,7 +138,8 @@ class Desktop:
                 review=float(self.review.get().replace(",", ".")),
                 nude=float(self.nude.get().replace(",", ".")),
                 limit=int(self.limit.get()) if self.limit.get().strip() else None,
-                report_only=media == "photos" and self.report_only.get(),
+                report_only=self.report_only.get(),
+                video_mode=MODES[self.video_mode.get()],
                 device=DEVICES[self.device.get()],
                 media=media,
             )
@@ -216,7 +223,8 @@ def summary_text(summary):
     if summary.media == "videos":
         return (
             f"{action}  •  {summary.processed:,} / {summary.found:,} videos  •  "
-            f"Copied {summary.copies['copied']:,}  •  Errors {errors:,}"
+            f"{summary.cached:,} cached\nNSFW {summary.counts['NSFW']:,}  •  "
+            f"Review {summary.counts['Review']:,}  •  Copied {summary.copies['copied']:,}  •  Errors {errors:,}"
         )
     return (
         f"{action}  •  {summary.processed:,} / {summary.found:,} images  •  "

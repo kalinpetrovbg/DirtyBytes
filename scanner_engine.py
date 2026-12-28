@@ -16,8 +16,8 @@ from threading import Event
 
 from PIL import Image
 
-from models_runtime import MODEL_KEY, Classifier, Scores, read_image
-from video_runtime import VIDEO_EXTENSIONS, video_frames
+from models_runtime import MODEL_KEY, Classifier, Scores, gif_frames, read_image
+from video_runtime import VIDEO_EXTENSIONS, VIDEO_INTERVALS, video_frames
 
 EXTENSIONS = {".jpg", ".jpeg", ".jfif", ".png", ".webp", ".bmp", ".tiff", ".tif",
               ".gif", ".heic", ".heif", ".avif"}
@@ -41,6 +41,7 @@ class ScanOptions:
     report_only: bool = False
     device: str = "auto"
     media: str = "photos"
+    video_mode: str = "balanced"
 
     def validate(self):
         if not (0 < self.review < self.high <= 1 and 0.25 <= self.nude <= 1):
@@ -51,8 +52,8 @@ class ScanOptions:
             raise ValueError("Invalid device mode.")
         if self.media not in {"photos", "videos"}:
             raise ValueError("Choose images or videos.")
-        if self.media == "videos" and self.report_only:
-            raise ValueError("Video mode copies confirmed clips.")
+        if self.video_mode not in VIDEO_INTERVALS:
+            raise ValueError("Invalid video sampling mode.")
 
     def classify(self, scores):
         classifier_hit = scores.falconsai >= self.review
@@ -265,62 +266,25 @@ def csv_text(value):
     return value
 
 
-def run_video_scan(source, output, options, stop, progress, classifier_factory):
-    summary = ScanSummary(output, options.media)
-    started = time.monotonic()
-    progress("Finding videos…", 0, 0)
-    folder_errors = []
-    paths = enumerate_media(source, output, VIDEO_EXTENSIONS, options.limit, stop, summary, folder_errors)
-    summary.found = len(paths)
-    summary.counts["FolderError"] = len(folder_errors)
-    if paths:
-        progress("Checking videos…", 0, summary.found)
-
-    model = None
-    last_progress = 0.0
-    for relative in paths:
-        if stop.is_set():
-            break
-        path = source / relative
-        matched = False
-        try:
-            snapshot = signature(path)
-            with closing(video_frames(path, stop)) as frames:
-                for frame in frames:
-                    if model is None:
-                        progress("Loading AI models…", summary.processed, summary.found)
-                        model = classifier_factory(options.device)
-                        progress(model.backend, summary.processed, summary.found)
-                    if stop.is_set():
-                        break
-                    if options.classify(model.predict(frame))[0] == "NSFW":
-                        matched = True
-                        break
+def strongest_frame(frames, model, options, stop):
+    best = None
+    rank = {"Normal": 0, "Review": 1, "NSFW": 2}
+    with closing(frames):
+        for frame in frames:
             if stop.is_set():
+                return None
+            scores = model.predict(frame)
+            category, _ = options.classify(scores)
+            key = (rank[category], scores.falconsai * scores.nudenet)
+            if best is None or key > best[0]:
+                best = (key, scores)
+            if category == "NSFW":
                 break
-            if signature(path) != snapshot:
-                raise OSError("The video changed during scanning.")
-        except OSError as error:
-            if not source.is_dir():
-                raise OSError("The source drive is unavailable. Reconnect it and resume.") from error
-            summary.counts["Error"] += 1
-        else:
-            summary.counts["NSFW" if matched else "Normal"] += 1
-            if matched:
-                try:
-                    status, _ = copy_media(source, output, relative, snapshot)
-                    summary.copies[status] += 1
-                except OSError:
-                    summary.copies["copy_error"] += 1
-
-        summary.processed += 1
-        now = time.monotonic()
-        if now - last_progress >= 0.2 or summary.processed == summary.found:
-            progress(model.backend if model else "Checking videos…", summary.processed, summary.found)
-            last_progress = now
-    summary.cancelled = stop.is_set()
-    summary.seconds = time.monotonic() - started
-    return summary
+    if stop.is_set():
+        return None
+    if best is None:
+        raise OSError("No readable frames.")
+    return best[1]
 
 
 def run_scan(options, stop=None, progress=None, classifier_factory=Classifier):
@@ -334,20 +298,23 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier):
     if source.is_relative_to(output):
         raise ValueError("Choose an output folder different from the source and its parent folders.")
     output.mkdir(parents=True, exist_ok=True)
-    if options.media == "videos":
-        return run_video_scan(source, output, options, stop, progress, classifier_factory)
+    video = options.media == "videos"
+    report_name = "videos" if video else "results"
+    kind = "videos" if video else "images"
+    # Early exit and selection of the strongest frame depend on thresholds.
+    sequence_key = f"{MODEL_KEY}/frames-v1/{options.high}/{options.review}/{options.nude}"
 
     metadata = checked_directory(output, Path("_scanner"))
-    summary = ScanSummary(output, options.media, metadata / "results-partial.csv")
+    summary = ScanSummary(output, options.media, metadata / f"{report_name}-partial.csv")
     started = time.monotonic()
     with exclusive_scan(metadata), closing(open_cache(metadata, source)) as database:
-        progress("Finding images…", 0, 0)
+        progress(f"Finding {kind}…", 0, 0)
         folder_errors = []
-        paths = enumerate_media(source, output, EXTENSIONS, options.limit, stop, summary, folder_errors)
+        paths = enumerate_media(source, output, VIDEO_EXTENSIONS if video else EXTENSIONS, options.limit, stop, summary, folder_errors)
         summary.found = len(paths)
         summary.counts["FolderError"] = len(folder_errors)
         temporary_report = metadata / "results.tmp"
-        final_report = metadata / "results.csv"
+        final_report = metadata / f"{report_name}.csv"
         verify_local_file(temporary_report)
         verify_local_file(summary.report)
         verify_local_file(final_report)
@@ -372,13 +339,19 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier):
                     path = source / relative
                     row = {"relative_path": str(relative), "classification": "Error"}
                     try:
+                        gif = relative.suffix.lower() == ".gif"
+                        model_key = MODEL_KEY
+                        if video:
+                            model_key = f"{sequence_key}/{options.video_mode}"
+                        elif gif:
+                            model_key = f"{sequence_key}/gif"
                         snapshot = signature(path)
                         saved = database.execute("""
                             SELECT falconsai, nudenet, label, falconsai_center, falconsai_middle
                             FROM scores
                             WHERE path = ? AND size = ? AND modified = ? AND model_key = ?
-                        """, (str(relative), *snapshot, MODEL_KEY)).fetchone()
-                        image = None if saved else read_image(path)
+                        """, (str(relative), *snapshot, model_key)).fetchone()
+                        image = None if saved or video or gif else read_image(path)
                     except READ_ERRORS as error:
                         if not source.is_dir():
                             raise OSError("The source drive is unavailable. Reconnect it and resume.") from error
@@ -392,10 +365,24 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier):
                                 progress("Loading AI models…", summary.processed, summary.found)
                                 model = classifier_factory(options.device)
                                 backend = model.backend
-                            scores = model.predict(image)
+                            if video or gif:
+                                frames = video_frames(path, stop, options.video_mode) if video else gif_frames(path, stop)
+                                try:
+                                    scores = strongest_frame(frames, model, options, stop)
+                                except READ_ERRORS as error:
+                                    if not source.is_dir():
+                                        raise OSError("The source drive is unavailable. Reconnect it and resume.") from error
+                                    row["error"] = str(error)
+                                    scores = None
+                                if stop.is_set():
+                                    break
+                            else:
+                                scores = model.predict(image)
                         try:
+                            if scores is None:
+                                raise OSError(row["error"])
                             if signature(path) != snapshot:
-                                raise OSError("The image changed during scanning. Scan again.")
+                                raise OSError("The file changed during scanning. Scan again.")
                             if not saved:
                                 database.execute("""
                                     INSERT OR REPLACE INTO scores (
@@ -403,7 +390,7 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier):
                                         falconsai_center, falconsai_middle
                                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                                 """, (
-                                    str(relative), *snapshot, MODEL_KEY, scores.falconsai,
+                                    str(relative), *snapshot, model_key, scores.falconsai,
                                     scores.nudenet, scores.nudenet_label, scores.falconsai_center,
                                     scores.falconsai_middle,
                                 ))
@@ -415,10 +402,11 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier):
                                 falconsai_center=round(scores.falconsai_center, 6),
                                 falconsai_middle=round(scores.falconsai_middle, 6),
                             )
-                            if not options.report_only and classification in {"NSFW", "Review"}:
+                            should_copy = classification == "NSFW" or (not video and classification == "Review")
+                            if not options.report_only and should_copy:
                                 row["copy_status"], row["output_path"] = copy_media(
                                     source, output, relative, snapshot,
-                                    classification=classification, metadata=metadata,
+                                    classification=None if video else classification, metadata=metadata,
                                 )
                         except OSError as error:
                             row["error"] = str(error)

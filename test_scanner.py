@@ -206,7 +206,7 @@ class ScannerTests(unittest.TestCase):
         broken.write_bytes(b"invalid video")
 
         frames = list(video_frames(confirmed, Event()))
-        self.assertEqual(len(frames), 4)
+        self.assertEqual(len(frames), 5)
         self.assertTrue(all(frame.size == (48, 64) for frame in frames))
         self.assertGreater(frames[1].getpixel((0, 0))[0], 220)
         self.assertGreater(frames[2].getpixel((0, 0))[2], 220)
@@ -225,22 +225,28 @@ class ScannerTests(unittest.TestCase):
         options = ScanOptions(self.source, self.output, media="videos")
         result = run_scan(options, classifier_factory=lambda _: VideoClassifier())
         target = self.output / "Телефон" / "hit.MP4"
-        self.assertIsNone(result.report)
+        self.assertEqual(result.report.name, "videos.csv")
+        rows = rows_from(result)
+        self.assertEqual(rows[str(review.relative_to(self.source))]["classification"], "Review")
+        self.assertTrue(rows[str(broken.relative_to(self.source))]["error"])
+        self.assertEqual(result.counts["Review"], 1)
         self.assertEqual((result.found, result.processed), (3, 3))
         self.assertEqual((result.counts["NSFW"], result.counts["Error"]), (1, 1))
         self.assertEqual(result.copies["copied"], 1)
         self.assertEqual(target.read_bytes(), confirmed.read_bytes())
-        self.assertEqual([path for path in self.output.rglob("*") if path.is_file()], [target])
+        self.assertEqual(list(self.output.rglob("*.MP4")), [target])
+        self.assertFalse((self.output / review.relative_to(self.source)).exists())
 
         photo = self.scan(options={"report_only": True})
         self.assertEqual(photo.processed, 1)
         saved_report = photo.report.read_bytes()
         repeat = run_scan(options, classifier_factory=lambda _: VideoClassifier())
+        self.assertEqual(repeat.cached, 2)
         self.assertEqual(repeat.copies["copied"], 0)
         self.assertEqual(repeat.copies["already_present"], 1)
         self.assertEqual(photo.report.read_bytes(), saved_report)
 
-    def test_stopping_video_during_prediction_leaves_output_empty(self):
+    def test_stopping_video_during_prediction_keeps_partial_report(self):
         write_video(self.source / "stop.mp4", [(255, 0, 0)])
         stop = Event()
 
@@ -255,7 +261,52 @@ class ScannerTests(unittest.TestCase):
                           stop=stop, classifier_factory=lambda _: StopAfterFrame())
         self.assertTrue(result.cancelled)
         self.assertEqual(result.processed, 0)
-        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertEqual(result.report.name, "videos-partial.csv")
+        self.assertEqual(rows_from(result), {})
+        self.assertFalse((self.output / "stop.mp4").exists())
+
+    def test_video_cache_and_report_only(self):
+        path = self.source / "movie.mp4"
+        write_video(path, [(0, 0, 0)] * 8)
+        settings = {"media": "videos", "report_only": True}
+        with patch.object(self.model, "predict", return_value=Scores(0.7, 0.7)):
+            first = self.scan(options=settings)
+            self.assertEqual(first.counts["NSFW"], 1)
+            self.assertFalse((self.output / path.name).exists())
+            self.assertEqual(self.scan(options=settings).cached, 1)
+            settings["video_mode"] = "deep"
+            self.assertEqual(self.scan(options=settings).cached, 0)
+            settings["nude"] = 0.8
+            result = self.scan(options=settings)
+            self.assertEqual((result.cached, result.counts["Normal"]), (0, 1))
+            modified = path.stat().st_mtime_ns + 2_000_000_000
+            os.utime(path, ns=(modified, modified))
+            self.assertEqual(self.scan(options=settings).cached, 0)
+
+    def test_sampling_intervals(self):
+        path = self.source / "constant.mp4"
+        write_video(path, [(0, 0, 0)] * 49)
+        for mode, count in (("quick", 3), ("balanced", 5), ("deep", 13)):
+            with self.subTest(mode=mode):
+                self.assertEqual(len(list(video_frames(path, Event(), mode))), count)
+
+    def test_short_scene_and_modes(self):
+        path = self.source / "short.mp4"
+        write_video(path, [(0, 0, 0)] * 4 + [(255, 255, 255)] * 4 + [(0, 0, 0)] * 20)
+        def samples(mode):
+            return [frame.getpixel((0, 0))[0] for frame in video_frames(path, Event(), mode)]
+        self.assertLess(max(samples("quick")), 20)
+        self.assertGreater(max(samples("balanced")), 230)
+        self.assertGreater(len(samples("deep")), len(samples("balanced")))
+
+    def test_gif_later_frame_overrides_review_and_invalidates_cache(self):
+        images = [Image.new("RGB", (32, 32), (i, 0, 0)) for i in (3, 2, 1)]
+        images[0].save(self.source / "test.gif", save_all=True, append_images=images[1:])
+        result = self.scan()
+        self.assertEqual((self.model.calls, result.counts["NSFW"]), (3, 1))
+        self.assertEqual(self.scan().cached, 1)
+        result = self.scan(options={"nude": 0.8})
+        self.assertEqual((result.cached, result.counts["Review"]), (0, 1))
 
 
 if __name__ == "__main__":

@@ -966,3 +966,13 @@ a:focus-visible {
     transition: none !important;
   }
 }
+
+#sampling:not([hidden]) {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+#videoMode {
+  width: 100%;
+  min-width: 0;
+}

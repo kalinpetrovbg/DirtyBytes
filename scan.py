@@ -17,6 +17,8 @@ def cli(args):
     parser.add_argument("output", type=Path)
     parser.add_argument("--media", choices=("photos", "videos"), default="photos")
     parser.add_argument("--report-only", action="store_true")
+    parser.add_argument("--video-mode", choices=("quick", "balanced", "deep"), default="balanced",
+                        help="Quick 10s, balanced 3s (default), deep 1s")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--device", choices=("auto", "cpu", "gpu"), default="auto")
     parser.add_argument("--high", type=float, default=0.85)

@@ -1,4 +1,4 @@
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 
 
 VIDEO_EXTENSIONS = {
@@ -6,7 +6,7 @@ VIDEO_EXTENSIONS = {
     ".mpg", ".mpeg", ".ts", ".m2ts", ".mts", ".wmv", ".flv", ".ogv", ".vob",
 }
 VIDEO_FORMATS = "mov,matroska,avi,mpeg,mpegts,asf,flv,ogg"
-VIDEO_INTERVAL = 3
+VIDEO_INTERVALS = {"quick": 10, "balanced": 3, "deep": 1}
 
 
 class VideoReadError(OSError):
@@ -27,7 +27,8 @@ def reject_external_stream(*_):
     raise VideoReadError("The video file references an external resource.")
 
 
-def video_frames(path, stop):
+def video_frames(path, stop, mode="balanced"):
+    interval = VIDEO_INTERVALS[mode]
     try:
         import av
     except ImportError as error:
@@ -47,6 +48,7 @@ def video_frames(path, stop):
             origin = None
             elapsed = -cadence
             next_sample = 0
+            previous = None
             last_frame = sampled_frame = None
             for frame in container.decode(stream):
                 if stop.is_set():
@@ -58,9 +60,18 @@ def video_frames(path, stop):
                     if origin is None:
                         origin = frame.time - (elapsed + cadence)
                     elapsed = max(elapsed, frame.time - origin)
-                if elapsed + 1e-6 >= next_sample:
+                changed = False
+                if mode != "quick":
+                    thumbnail = frame.to_image(width=32, height=18)
+                    if previous is not None:
+                        diff = ImageChops.difference(previous, thumbnail)
+                        changed = sum(ImageStat.Stat(diff).mean) / 3 >= 35
+                    previous = thumbnail
+                due = elapsed + 1e-6 >= next_sample
+                if due:
+                    next_sample = (int((elapsed + 1e-6) / interval) + 1) * interval
+                if due or changed:
                     sampled_frame = frame
-                    next_sample = (int((elapsed + 1e-6) / VIDEO_INTERVAL) + 1) * VIDEO_INTERVAL
                     yield frame_image(frame)
             if stop.is_set():
                 return

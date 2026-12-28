@@ -76,6 +76,22 @@ def install_models():
             temporary.unlink(missing_ok=True)
 
 
+def gif_frames(path, stop):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        with Image.open(path) as image:
+            index = 0
+            while not stop.is_set():
+                try:
+                    image.seek(index)
+                except EOFError:
+                    return
+                frame = image.convert("RGB")
+                frame.thumbnail((768, 768), Image.Resampling.BILINEAR)
+                yield frame
+                index += 1
+
+
 def read_image(path: Path) -> Image.Image:
     with warnings.catch_warnings():
         warnings.simplefilter("error", Image.DecompressionBombWarning)
