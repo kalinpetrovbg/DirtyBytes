@@ -19,12 +19,13 @@ jobs:
       - name: Build portable app
         run: >-
           python -m PyInstaller --noconfirm --onedir --windowed --name DirtyBytes
-          --collect-all tkinterdnd2 --add-data "web/report.html:web" --add-data "web/config.json:web" --add-data "models:models"
+          --add-data "web/report.html:web" --add-data "web/config.json:web" --add-data "models:models"
           --collect-binaries onnxruntime --collect-all av --collect-all pillow_heif scan.py
       - name: Smoke test packaged scanner with both models
         run: |
           mkdir sample
-          if (!(Test-Path dist/DirtyBytes/_internal/tkinterdnd2/tkdnd)) { throw "Missing TkDND" }
+          $gui = Start-Process .\dist\DirtyBytes\DirtyBytes.exe -ArgumentList '--check-gui' -Wait -PassThru
+          if ($gui.ExitCode -ne 0) { throw "Packaged GUI failed" }
           python -c "from PIL import Image; Image.new('RGB',(80,80),'blue').save('sample/test.png')"
           $app = Start-Process .\dist\DirtyBytes\DirtyBytes.exe -ArgumentList '--cli sample output --device cpu --report-only' -Wait -PassThru
           if ($app.ExitCode -ne 0) { throw "Packaged scan failed" }

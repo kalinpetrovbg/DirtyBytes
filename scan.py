@@ -42,6 +42,14 @@ def cli(args):
 
 
 def main():
+    if sys.argv[1:] == ["--check-gui"]:
+        import tkinter
+        from desktop import Desktop
+        root = tkinter.Tk()
+        Desktop(root)
+        root.update()
+        root.destroy()
+        return 0
     if sys.argv[1:] == ["--setup"]:
         import av
         import tkinter

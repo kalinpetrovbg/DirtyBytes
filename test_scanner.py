@@ -367,13 +367,11 @@ class ScannerTests(unittest.TestCase):
         from desktop import Desktop
         from review import Review
         from scanner_engine import signature
-        from tkinterdnd2 import TkinterDnD
-        from types import SimpleNamespace
-        root = TkinterDnD.Tk()
+        root = tk.Tk()
         self.addCleanup(root.destroy)
         desktop = Desktop(root)
         selected = self.photo("space here.png", 3)
-        self.assertEqual(desktop.drop(SimpleNamespace(data="{" + str(selected) + "}")), "copy")
+        self.assertEqual(desktop.drop([selected]), "copy")
         self.assertEqual(desktop.dropped, {Path(selected.name)})
         desktop.source.set(str(self.source))
         self.assertIsNone(desktop.dropped)

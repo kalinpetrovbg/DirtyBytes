@@ -1,10 +1,6 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-if not exist ".packages\tkinterdnd2\__init__.py" (
-    call Setup.cmd
-    if errorlevel 1 goto failed
-)
 if not exist ".ready" (
     call Setup.cmd
     if errorlevel 1 goto failed

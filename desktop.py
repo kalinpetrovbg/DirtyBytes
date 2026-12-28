@@ -100,9 +100,6 @@ class Desktop:
         self.folder_field(folders, 0, "Source", self.source)
         self.drop_hint = ttk.Label(folders, text="Drop files or folders here, or choose a source above.")
         self.drop_hint.grid(row=5, column=1, sticky="w")
-        if hasattr(window, "drop_target_register"):
-            window.drop_target_register("DND_Files")
-            window.dnd_bind("<<Drop>>", self.drop)
         self.folder_field(folders, 1, "Output folder", self.output)
         ttk.Label(folders, text="Media type").grid(row=2, column=0, sticky="w", padx=(0, 10), pady=4)
         media_picker = ttk.Combobox(folders, textvariable=self.media, values=tuple(MEDIA), state="readonly", width=15)
@@ -177,6 +174,8 @@ class Desktop:
         self.html_button = ttk.Button(tools, text="HTML report", state="disabled", command=lambda: os.startfile(self.html))
         self.html_button.pack(side="left", padx=8)
         self.review_button.pack(side="left", padx=8)
+        from windows_drop import enable_drop
+        enable_drop(window, self.drop)
         window.after(100, self.poll)
 
     def theme(self):
@@ -212,11 +211,10 @@ class Desktop:
         self.dropped = None
         self.drop_hint.configure(text="Drop files or folders here, or choose a source above.")
 
-    def drop(self, event):
+    def drop(self, paths):
         if self.stop is not None or self.window.grab_current():
             return "refuse_drop"
         try:
-            paths = [Path(p) for p in self.window.tk.splitlist(event.data)]
             if not paths or any(not p.is_absolute() or p.is_symlink() or p.is_junction() for p in paths):
                 raise ValueError("Drop local files or folders from one drive.")
             root = Path(os.path.commonpath([p if p.is_dir() else p.parent for p in paths]))
@@ -398,7 +396,6 @@ def summary_text(summary):
 
 
 def launch():
-    from tkinterdnd2 import TkinterDnD
-    root = TkinterDnD.Tk()
+    root = tk.Tk()
     Desktop(root)
     root.mainloop()
