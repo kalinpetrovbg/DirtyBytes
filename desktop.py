@@ -9,7 +9,8 @@ from tkinter import filedialog, messagebox, ttk
 from config import THRESHOLDS
 from preferences import Preferences, set_theme
 from review import Review, clock
-from scanner_engine import ScanOptions, run_scan
+from scanner_engine import ScanOptions, run_scan, safe_key
+from dataclasses import replace
 from video_runtime import VIDEO_INTERVALS
 
 DEVICES = {"Automatic": "auto", "CPU": "cpu", "GPU (DirectML)": "gpu"}
@@ -70,8 +71,15 @@ class Desktop:
         self.status = tk.StringVar(value="Choose a source and output folder.")
         self.inputs = []
 
-        window.title("DirtyBytes v1.4 · Local image and video scanner")
+        window.title("DirtyBytes v1.5 · Local image and video scanner")
         self.prefs = Preferences()
+        self.retry = None
+        self.threads = tk.StringVar(value="Auto")
+        self.exclude = tk.StringVar()
+        self.settings = ("threads", "exclude", "high", "review", "nude", "media", "video_mode", "device", "limit", "report_only")
+        for key in self.settings:
+            if key in self.prefs.settings:
+                getattr(self, key).set(self.prefs.settings[key])
         set_theme(window, self.prefs.dark)
         self.safe = set()
         window.minsize(680, 480)
@@ -98,10 +106,9 @@ class Desktop:
         self.sampling = ttk.Combobox(folders, textvariable=self.video_mode,
                                      values=tuple(MODES), state="readonly", width=15)
         self.sampling.grid(row=2, column=1, sticky="w", padx=(190, 0))
-        self.sampling.grid_remove()
+        self.on_media_changed(None)
         self.inputs.append(self.sampling)
         ttk.Label(folders, text="Exclude folders").grid(row=3, column=0, sticky="w")
-        self.exclude = tk.StringVar()
         excluded = ttk.Entry(folders, textvariable=self.exclude)
         excluded.grid(row=3, column=1, sticky="ew", pady=4)
         self.inputs.append(excluded)
@@ -111,6 +118,7 @@ class Desktop:
         settings.grid(sticky="ew", pady=(12, 8))
         fields = (
             ("Device", self.device),
+            ("CPU threads", self.threads),
             ("File limit", self.limit),
             ("High threshold", self.high),
             ("Review threshold", self.review),
@@ -118,7 +126,9 @@ class Desktop:
         )
         for column, (label, value) in enumerate(fields):
             ttk.Label(settings, text=label).grid(row=0, column=column, sticky="w", padx=(0, 8))
-            if value is self.device:
+            if value is self.threads:
+                entry = ttk.Combobox(settings, textvariable=value, values=("Auto", 1, 2, 3, 4, 5, 6), state="readonly", width=9)
+            elif value is self.device:
                 entry = ttk.Combobox(settings, textvariable=value, values=tuple(DEVICES), state="readonly", width=15)
             else:
                 entry = ttk.Entry(settings, textvariable=value, width=12)
@@ -154,7 +164,9 @@ class Desktop:
         ttk.Checkbutton(tools, text="Dark mode", variable=self.dark, command=self.theme).pack(side="left")
         ttk.Button(tools, text="History", command=lambda: self.prefs.show(window)).pack(side="left", padx=12)
         self.review_button = ttk.Button(actions, text="Review flagged", state="disabled",
-                                        command=lambda: Review(window, self.flagged, self.safe))
+                                        command=lambda: Review(window, self.flagged, self.safe, self.prefs))
+        self.retry_button = ttk.Button(tools, text="Retry errors", state="disabled", command=self.retry_errors)
+        self.retry_button.pack(side="left")
         self.review_button.pack(side="left", padx=8)
         window.after(100, self.poll)
 
@@ -187,6 +199,14 @@ class Desktop:
                 suggested = source.parent / f"{source.name} - Photo Scan" if source.name else source / "Photo Scan"
                 self.output.set(str(suggested))
 
+    def save_settings(self):
+        self.prefs.settings = {key: getattr(self, key).get() for key in self.settings}
+        self.prefs.save()
+
+    def retry_errors(self):
+        if self.retry:
+            self.begin(replace(self.retry, safe_keys=frozenset(self.prefs.safe)))
+
     def start(self):
         try:
             source, output = self.source.get().strip().strip('"'), self.output.get().strip().strip('"')
@@ -197,6 +217,8 @@ class Desktop:
             media = MEDIA[self.media.get()]
             options = ScanOptions(
                 source=Path(source),
+                threads=0 if self.threads.get() == "Auto" else int(self.threads.get()),
+                safe_keys=frozenset(self.prefs.safe),
                 exclude=tuple(self.exclude.get().split(",")),
                 output=Path(output),
                 high=float(self.high.get().replace(",", ".")),
@@ -212,6 +234,11 @@ class Desktop:
         except ValueError as error:
             messagebox.showerror("Check settings", str(error), parent=self.window)
             return
+        self.save_settings()
+        self.begin(options)
+
+    def begin(self, options):
+        self.current = options
         self.safe = set()
         self.stop = ScanControl()
         self.flagged = []
@@ -225,6 +252,7 @@ class Desktop:
     def set_busy(self, busy):
         for item in self.inputs:
             item.state(["disabled" if busy else "!disabled"])
+        self.retry_button.configure(state="normal" if self.retry and not busy else "disabled")
         self.pause_button.configure(text="Pause", state="normal" if busy else "disabled")
         self.review_button.configure(state="normal" if self.flagged and not busy else "disabled")
         self.start_button.state(["disabled" if busy else "!disabled"])
@@ -257,6 +285,7 @@ class Desktop:
                             else "Stopping after the current image…")
 
     def close(self):
+        self.save_settings()
         if self.stop is None:
             self.window.destroy()
         else:
@@ -282,6 +311,10 @@ class Desktop:
                 continue
             if event == "finished":
                 self.update_metrics(payload.processed, payload.found)
+                self.safe = {i for i, (path, _, snapshot, *_) in enumerate(self.flagged)
+                             if safe_key(path, snapshot) in self.prefs.safe}
+                if not payload.cancelled or self.current.retry is None:
+                    self.retry = replace(self.current, retry=frozenset(payload.failed), limit=None) if payload.failed else None
                 self.prefs.record(payload, clock(self.stop.elapsed())[:-4])
             self.stop = None
             if self.closing:

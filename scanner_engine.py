@@ -27,7 +27,7 @@ EXTENSIONS = extensions("images")
 REPORT_FIELDS = (
     "relative_path", "classification", "falconsai_nsfw", "nudenet_score",
     "nudenet_label", "cached", "duplicate_of", "copy_status", "output_path", "error",
-    "reason", "detected_seconds", "falconsai_center", "falconsai_middle",
+    "marked_safe", "reason", "detected_seconds", "falconsai_center", "falconsai_middle",
 )
 READ_ERRORS = (OSError, ValueError, EOFError, SyntaxError,
                Image.DecompressionBombError, Image.DecompressionBombWarning)
@@ -47,7 +47,13 @@ class ScanOptions:
     video_mode: str = "balanced"
     exclude: tuple[str, ...] = ()
 
+    threads: int = 0
+    retry: frozenset[Path] | None = None
+    safe_keys: frozenset[str] = frozenset()
+
     def validate(self):
+        if not 0 <= self.threads <= 6:
+            raise ValueError("Use 1 to 6 CPU threads or 0 for automatic.")
         if not (0 < self.review < self.high <= 1 and 0.25 <= self.nude <= 1):
             raise ValueError("Use 0 < review threshold < high threshold ≤ 1, and NudeNet between 0.25 and 1.")
         if self.limit is not None and self.limit < 1:
@@ -76,6 +82,7 @@ class ScanSummary:
     processed: int = 0
     cached: int = 0
     duplicates: int = 0
+    failed: list[Path] = field(default_factory=list)
     skipped_links: int = 0
     counts: Counter = field(default_factory=Counter)
     copies: Counter = field(default_factory=Counter)
@@ -173,7 +180,7 @@ def open_cache(metadata, source):
         raise
 
 
-def enumerate_media(source, output, extensions, limit, stop, summary, folder_errors, exclude=()):
+def enumerate_media(source, output, extensions, limit, stop, summary, folder_errors, exclude=(), retry=None):
     excluded = {item.strip().replace("\\", "/").strip("/").casefold() for item in exclude}
     def on_error(error):
         folder_errors.append((Path(error.filename).relative_to(source), str(error)))
@@ -201,11 +208,17 @@ def enumerate_media(source, output, extensions, limit, stop, summary, folder_err
             if stop.is_set():
                 return paths
             relative = (folder / name).relative_to(source)
-            if relative.suffix.lower() in extensions:
+            if relative.suffix.lower() in extensions and (retry is None or relative in retry):
                 paths.append(relative)
                 if len(paths) == limit:
                     return paths
     return paths
+
+
+def safe_key(path, snapshot):
+    # Reuse the score cache identity without rereading video contents.
+    key = repr((os.path.normcase(str(path)), *snapshot))
+    return hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def signature(path):
@@ -305,6 +318,8 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
     video = options.media == "videos"
     duplicates = DuplicateIndex(signature, stop)
     report_name = "videos" if video else "results"
+    if options.retry is not None:
+        report_name += "-retry"
     kind = "videos" if video else "images"
     # Early exit and selection of the strongest frame depend on thresholds.
     sequence_key = f"{MODEL_KEY}/{CONFIG['intervals']}/{CONFIG['sceneDifference']}/{RULES}/{options.high}/{options.review}/{options.nude}"
@@ -316,7 +331,7 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
     with exclusive_scan(metadata), closing(open_cache(metadata, source)) as database:
         progress(f"Finding {kind}…", 0, 0)
         folder_errors = []
-        paths = enumerate_media(source, output, VIDEO_EXTENSIONS if video else EXTENSIONS, options.limit, stop, summary, folder_errors, options.exclude)
+        paths = enumerate_media(source, output, VIDEO_EXTENSIONS if video else EXTENSIONS, options.limit, stop, summary, folder_errors, options.exclude, options.retry)
         summary.found = len(paths)
         summary.counts["FolderError"] = len(folder_errors)
         temporary_report = metadata / "results.tmp"
@@ -379,7 +394,8 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
                         else:
                             if model is None:
                                 progress("Loading AI models…", summary.processed, summary.found)
-                                model = classifier_factory(options.device)
+                                model = (classifier_factory(options.device, threads=options.threads)
+                                         if options.threads else classifier_factory(options.device))
                                 backend = model.backend
                             if video or gif:
                                 frames = video_frames(path, stop, options.video_mode) if video else gif_frames(path, stop)
@@ -428,10 +444,12 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
                                 falconsai_center=round(scores.falconsai_center, 6) if scores.falconsai_center >= 0 else None,
                                 falconsai_middle=round(scores.falconsai_middle, 6) if scores.falconsai_middle >= 0 else None,
                             )
+                            safe = classification in {"Review", "NSFW"} and safe_key(path, snapshot) in options.safe_keys
+                            row["marked_safe"] = int(safe)
                             if on_flag and classification in {"Review", "NSFW"}:
                                 on_flag(path, relative, snapshot, classification, reason, detected, scores)
                             should_copy = classification == "NSFW" or (not video and classification == "Review")
-                            if not options.report_only and should_copy:
+                            if not options.report_only and should_copy and not safe:
                                 row["copy_status"], row["output_path"] = copy_media(
                                     source, output, relative, snapshot,
                                     classification=None if video else classification, metadata=metadata,
@@ -440,6 +458,8 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
                             row["error"] = str(error)
                             if row["classification"] != "Error":
                                 row["copy_status"] = "copy_error"
+                    if row["classification"] == "Error" or row.get("copy_status") == "copy_error":
+                        summary.failed.append(relative)
                     summary.counts[row["classification"]] += 1
                     if row.get("copy_status"):
                         summary.copies[row["copy_status"]] += 1

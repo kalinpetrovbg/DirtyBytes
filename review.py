@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image, ImageFilter, ImageTk
 
 from models_runtime import read_image
-from scanner_engine import signature, copy_media
+from scanner_engine import signature, copy_media, safe_key
 from video_runtime import preview_frames
 
 from config import REASONS
@@ -43,10 +43,13 @@ def decode(path, snapshot, detected, stop, frames):
 
 
 class Review:
-    def __init__(self, parent, items, safe=None):
+    def __init__(self, parent, items, safe=None, prefs=None):
+        self.prefs = prefs
+        self.copying = False
         self.safe = set() if safe is None else safe
         self.items = items
         self.window = tk.Toplevel(parent)
+        self.window.grab_set()
         self.window.title("DirtyBytes · Flagged files")
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         self.window.bind("<Escape>", lambda _: self.close())
@@ -71,7 +74,7 @@ class Review:
             field.pack(side="left")
             self.fields.append(field)
         ttk.Button(filters, text="Filter", command=self.refresh).pack(side="left", padx=5)
-        ttk.Label(self.window, text="Ctrl/Shift to select multiple files. Safe applies to this scan only.").grid(
+        ttk.Label(self.window, text="Ctrl/Shift to select multiple files. Safe is remembered for unchanged files.").grid(
             row=5, column=0, pady=6)
         self.info = ttk.Label(self.window, wraplength=540)
         self.info.grid(row=1, column=0, pady=8)
@@ -87,7 +90,8 @@ class Review:
         self.list.bind("<<TreeviewSelect>>", self.select)
         ttk.Button(actions, text="Mark as safe", command=lambda: self.mark(True)).pack(side="left", padx=4)
         ttk.Button(actions, text="Undo safe", command=lambda: self.mark(False)).pack(side="left")
-        ttk.Button(actions, text="Copy selected", command=self.copy).pack(side="left", padx=4)
+        self.copy_button = ttk.Button(actions, text="Copy selected", command=self.copy)
+        self.copy_button.pack(side="left", padx=4)
         self.refresh()
 
     def refresh(self):
@@ -118,13 +122,21 @@ class Review:
             self.list.selection_set(visible[0])
 
     def mark(self, safe):
+        if self.copying:
+            return
         for key in self.list.selection():
             index = int(key)
             if safe:
                 self.safe.add(index)
             else:
                 self.safe.discard(index)
+            if self.prefs:
+                path, _, snapshot, *_ = self.items[index]
+                change = self.prefs.safe.add if safe else self.prefs.safe.discard
+                change(safe_key(path, snapshot))
             self.list.set(key, "result", "Safe" if safe else self.items[index][3])
+        if self.prefs:
+            self.prefs.save()
 
     def copy(self):
         selected = [self.items[int(key)] for key in self.list.selection() if int(key) not in self.safe]
@@ -134,6 +146,31 @@ class Review:
         destination = filedialog.askdirectory(parent=self.window, title="Copy selected files to")
         if not destination:
             return
+        self.copying = True
+        self.copy_button.configure(state="disabled", text="Copying…")
+        done = queue.SimpleQueue()
+
+        def work():
+            try:
+                done.put(self.copy_files(selected, destination))
+            except Exception as error:
+                done.put(error)
+
+        def poll():
+            if done.empty():
+                self.window.after(100, poll)
+                return
+            self.copying = False
+            self.copy_button.configure(state="normal", text="Copy selected")
+            result = done.get()
+            notify = messagebox.showerror if isinstance(result, Exception) else messagebox.showinfo
+            notify("Copy", str(result), parent=self.window)
+
+        threading.Thread(target=work, name="copy-selected").start()
+        poll()
+
+    @staticmethod
+    def copy_files(selected, destination):
         copied = existing = errors = 0
         for path, relative, snapshot, category, *_ in selected:
             try:
@@ -145,7 +182,7 @@ class Review:
                 existing += result == "already_present"
             except OSError:
                 errors += 1
-        messagebox.showinfo("Copy", f"Copied {copied} · Already present {existing} · Errors {errors}", parent=self.window)
+        return f"Copied {copied} · Already present {existing} · Errors {errors}"
 
     def cancel(self):
         self.stop.set()
@@ -154,6 +191,8 @@ class Review:
             self.pending = None
 
     def close(self):
+        if self.copying:
+            return
         self.cancel()
         self.window.destroy()
 

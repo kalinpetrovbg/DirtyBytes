@@ -128,18 +128,20 @@ def detail_views(image):
 
 
 class Classifier:
-    def __init__(self, device="auto"):
+    def __init__(self, device="auto", threads=0):
         self.models = {}
         for name, (_, _, size) in MODELS.items():
             path = MODEL_DIR / name
             if not path.is_file() or path.stat().st_size != size:
                 raise ValueError(f"Missing model {name}. Run Setup.cmd.")
-            self.models[name] = self._load(path, device)
+            self.models[name] = self._load(path, device, threads)
 
     @staticmethod
-    def _load(path, device):
+    def _load(path, device, threads=0):
         options = ort.SessionOptions()
-        options.intra_op_num_threads = min(6, os.cpu_count() or 1)
+        options.intra_op_num_threads = min(threads or 6, os.cpu_count() or 1)
+        options.inter_op_num_threads = 1
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         side = 320 if path.name == "nudenet-320n.onnx" else 224
         for name, value in {"batch_size": 1, "batch": 1, "num_channels": 3, "height": side, "width": side}.items():
             options.add_free_dimension_override_by_name(name, value)

@@ -22,6 +22,7 @@ def cli(args):
                         help="Quick 10s, balanced 3s (default), deep 1s")
     parser.add_argument("--exclude", action="append", default=[], help="Skip a folder name or relative path (repeatable)")
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--threads", type=int, default=0, help="CPU inference threads (1-6, default automatic)")
     parser.add_argument("--device", choices=("auto", "cpu", "gpu"), default="auto")
     parser.add_argument("--high", type=float, default=THRESHOLDS["high"])
     parser.add_argument("--review", type=float, default=THRESHOLDS["review"])

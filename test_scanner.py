@@ -392,6 +392,41 @@ class ScannerTests(unittest.TestCase):
         result = self.scan(options={"exclude": ("cache", "work/private"), "limit": 1})
         self.assertEqual(list(rows_from(result)), [str(Path("work/Private2/z.png"))])
 
+    def test_safe_metadata_and_selective_copy(self):
+        from scanner_engine import signature, safe_key
+        from preferences import Preferences
+        from review import Review
+        path = self.photo("one.png", 1)
+        snapshot = signature(path)
+        prefs = Preferences(self.output / "prefs.json")
+        prefs.safe.add(safe_key(path, snapshot))
+        prefs.settings = {"threads": "2", "exclude": "Cache"}
+        prefs.save()
+        saved = Preferences(prefs.path)
+        self.assertEqual(saved.settings, prefs.settings)
+        self.assertNotIn("one.png", prefs.path.read_text())
+        self.assertNotIn(safe_key(path, (snapshot[0]+1, snapshot[1])), saved.safe)
+        self.assertNotIn(safe_key(path, (snapshot[0], snapshot[1]+1)), saved.safe)
+        self.assertNotIn(safe_key(self.source / "two.png", snapshot), saved.safe)
+        result = self.scan(options={"safe_keys": frozenset(saved.safe)})
+        self.assertEqual(rows_from(result)["one.png"]["marked_safe"], "1")
+        self.assertFalse(result.copies)
+        item = (path, Path("one.png"), snapshot, "NSFW")
+        self.assertIn("Copied 1", Review.copy_files([item], self.output))
+
+    def test_retry_only_failed_files(self):
+        self.photo("good.png", 1)
+        (self.source / "bad.png").write_bytes(b"bad")
+        first = self.scan()
+        self.assertEqual(first.failed, [Path("bad.png")])
+        self.photo("bad.png", 3)
+        second = self.scan(options={"retry": frozenset(first.failed)})
+        self.assertEqual(list(rows_from(second)), ["bad.png"])
+        self.assertFalse(second.failed)
+        self.assertEqual(len(rows_from(first)), 2)
+        with self.assertRaises(ValueError):
+            self.scan(options={"threads": 7})
+
     def test_private_history(self):
         from preferences import Preferences
         path = self.output / "prefs.json"

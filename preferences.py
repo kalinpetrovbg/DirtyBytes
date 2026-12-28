@@ -1,4 +1,4 @@
-"""Local desktop preferences and aggregate history. Never store media paths."""
+"""Local desktop preferences and aggregate history. Source and output paths are not stored."""
 import json
 import os
 import time
@@ -13,10 +13,15 @@ class Preferences:
         self.path = path
         self.history = []
         self.dark = False
+        self.settings = {}
+        self.safe = set()
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             self.history = [r for r in data["history"] if isinstance(r, list) and len(r) == 9][:30]
             self.dark = bool(data["dark"])
+            if isinstance(data.get("settings"), dict):
+                self.settings = data["settings"]
+            self.safe = {k for k in data.get("safe", []) if isinstance(k, str) and len(k) == 64}
         except (OSError, ValueError, KeyError, TypeError):
             pass
 
@@ -24,7 +29,8 @@ class Preferences:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(dict(dark=self.dark, history=self.history)), encoding="utf-8")
+            tmp.write_text(json.dumps(dict(dark=self.dark, history=self.history,
+                                                 settings=self.settings, safe=sorted(self.safe))), encoding="utf-8")
             tmp.replace(self.path)
         except OSError as error:
             messagebox.showwarning("Could not save preferences", str(error))
