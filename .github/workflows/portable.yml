@@ -2,7 +2,7 @@ name: Windows portable
 on:
   push:
     branches: [main]
-    paths: ['*.py', 'requirements.txt', 'web/config.json', '.github/workflows/portable.yml']
+    paths: ['*.py', 'requirements.txt', 'web/config.json', 'web/report.html', '.github/workflows/portable.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,19 +19,21 @@ jobs:
       - name: Build portable app
         run: >-
           python -m PyInstaller --noconfirm --onedir --windowed --name DirtyBytes
-          --add-data "web/config.json:web" --add-data "models:models"
+          --collect-all tkinterdnd2 --add-data "web/report.html:web" --add-data "web/config.json:web" --add-data "models:models"
           --collect-binaries onnxruntime --collect-all av --collect-all pillow_heif scan.py
       - name: Smoke test packaged scanner with both models
         run: |
           mkdir sample
+          if (!(Test-Path dist/DirtyBytes/_internal/tkinterdnd2/tkdnd)) { throw "Missing TkDND" }
           python -c "from PIL import Image; Image.new('RGB',(80,80),'blue').save('sample/test.png')"
           $app = Start-Process .\dist\DirtyBytes\DirtyBytes.exe -ArgumentList '--cli sample output --device cpu --report-only' -Wait -PassThru
           if ($app.ExitCode -ne 0) { throw "Packaged scan failed" }
+          if (!(Test-Path output/_scanner/results.html)) { throw "Missing HTML report" }
           $rows = @(Import-Csv output/_scanner/results.csv -Delimiter ';')
           if ($rows.Count -ne 1 -or !$rows[0].falconsai_nsfw -or !$rows[0].nudenet_score) { throw "Missing prediction" }
       - uses: actions/upload-artifact@v4
         with:
-          name: DirtyBytes-v1.5-Windows-x64
+          name: DirtyBytes-v1.7-Windows-x64
           path: dist/DirtyBytes/
           if-no-files-found: error
           compression-level: 1

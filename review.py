@@ -12,6 +12,7 @@ from scanner_engine import signature, copy_media, safe_key
 from video_runtime import preview_frames
 
 from config import REASONS
+from gallery import Gallery
 
 def clock(seconds):
     seconds, ms = divmod(round(seconds * 1000), 1000)
@@ -92,7 +93,34 @@ class Review:
         ttk.Button(actions, text="Undo safe", command=lambda: self.mark(False)).pack(side="left")
         self.copy_button = ttk.Button(actions, text="Copy selected", command=self.copy)
         self.copy_button.pack(side="left", padx=4)
+        toolbar = ttk.Frame(self.window)
+        toolbar.grid(row=6, column=0, pady=6)
+        self.order = tk.StringVar(value="Scan order")
+        order = ttk.Combobox(toolbar, state="readonly", textvariable=self.order,
+                             values=("Scan order", "Falconsai", "NudeNet", "Size", "Modified"))
+        order.pack(side="left")
+        order.bind("<<ComboboxSelected>>", lambda _: self.refresh())
+        self.ascending = tk.BooleanVar()
+        ttk.Checkbutton(toolbar, text="Ascending", variable=self.ascending, command=self.refresh).pack(side="left")
+        ttk.Button(toolbar, text="Blurred gallery", command=self.gallery).pack(side="left", padx=8)
         self.refresh()
+
+    def gallery(self):
+        if self.list.get_children():
+            self.cancel()
+            self.playing = False
+            if getattr(self, "image", None) is not None and not self.hidden:
+                self.toggle()
+            Gallery(self)
+
+    def sort_key(self, index):
+        item = self.items[index]
+        order = self.order.get()
+        if order in ("Size", "Modified"):
+            return item[2][order == "Modified"]
+        if len(item) > 6:
+            return item[6].falconsai if order == "Falconsai" else item[6].nudenet
+        return 0
 
     def refresh(self):
         query, low_f, low_n = [field.get().strip() for field in self.fields]
@@ -109,7 +137,11 @@ class Review:
         self.info.configure(text="")
         self.reveal.configure(state="disabled")
         self.play.configure(state="disabled")
-        for i, item in enumerate(self.items):
+        indices = range(len(self.items))
+        if self.order.get() != "Scan order":
+            indices = sorted(indices, key=self.sort_key, reverse=not self.ascending.get())
+        for i in indices:
+            item = self.items[i]
             _, relative, _, category, _, detected, *extra = item
             if query.casefold() not in str(relative).casefold():
                 continue

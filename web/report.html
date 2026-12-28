@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>DirtyBytes · Scan report</title>
+<style>
+*{box-sizing:border-box}body{margin:4vw auto;max-width:1180px;padding:0 20px;font:15px/1.5 system-ui;color:#17283f;background:#f4f6fb}
+h1{font-size:clamp(22px,4vw,36px);margin-bottom:4px}strong{color:#315ca6}p{color:#536581}
+nav{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:20px 0}
+input,select,button{padding:9px 14px;border:1px solid #c8d2e3;background:white;color:inherit;border-radius:8px;font:inherit}
+button{cursor:pointer}button:disabled{opacity:.5}input{flex:1;min-width:120px}
+main{overflow:auto;background:white;border-radius:12px}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:13px;border-bottom:1px solid #e6ecf5;white-space:nowrap}td:first-child{min-width:180px;white-space:normal;overflow-wrap:anywhere}
+th{background:#e8eef9;font-size:13px}.NSFW,.Error{color:#ab3247}.Review{color:#935100}.Safe{color:#17634b}
+</style>
+<h1>Dirty<strong>Bytes</strong> · Scan report</h1>
+<p id="summary"></p>
+<nav><input id="search" placeholder="Search paths" aria-label="Search paths">
+<select id="category" aria-label="Category"><option value="">All results</option></select>
+<select id="sort" aria-label="Sort"><option value="">Scan order</option><option value="falconsai_nsfw">Falconsai</option><option value="nudenet_score">NudeNet</option><option value="size_bytes">Size</option><option value="modified_ms">Modified</option></select>
+<button id="direction">Descending</button></nav>
+<main><table><thead><tr><th>Path</th><th>Result</th><th>Falconsai</th><th>NudeNet</th><th>Size</th><th>Modified</th><th>Detected (s)</th><th>Inference</th></tr></thead><tbody id="rows"></tbody></table></main>
+<nav><button id="prev">Previous</button><span id="range"></span><button id="next">Next</button></nav>
+<script type="application/json" id="data">__SCAN_DATA__</script>
+<script>
+const $ = id => document.getElementById(id);
+const rows = JSON.parse($("data").textContent);
+const label = r => Number(r.marked_safe) ? "Safe" : r.classification;
+const reused = r => r.duplicate_of ? "Duplicate" : Number(r.cached) ? "Cached" : "";
+const saved = rows.filter(reused).length;
+$("summary").textContent = rows.length + " entries · " + saved + " file analyses reused · No media embedded";
+for (const name of new Set(rows.map(label))) $("category").add(new Option(name,name));
+let page = 0, direction = -1, matches;
+const present = v => v != null && v !== "";
+const percent = v => present(v) ? (100*v).toFixed(1)+"%" : "—";
+function filter(){
+  page = 0;
+  const query = $("search").value.toLowerCase(), category = $("category").value, key = $("sort").value;
+  matches = rows.filter(r => (!category || label(r)===category) && r.relative_path.toLowerCase().includes(query));
+  if(key) matches.sort((a,b) => present(a[key]) && present(b[key]) ? direction*(a[key]-b[key]) : Number(present(b[key]))-Number(present(a[key])));
+  draw();
+}
+function draw(){
+  const start = page*100, body = $("rows");
+  body.replaceChildren();
+  for(const r of matches.slice(start,start+100)){
+    const row = body.insertRow();
+    const values = [r.relative_path,label(r),percent(r.falconsai_nsfw),percent(r.nudenet_score),
+      present(r.size_bytes) ? Number(r.size_bytes).toLocaleString()+" B" : "—",
+      present(r.modified_ms) ? new Date(Number(r.modified_ms)).toLocaleString() : "—",
+      present(r.detected_seconds) ? r.detected_seconds : "—",reused(r)||"—"];
+    for(const value of values) row.insertCell().textContent = value;
+    row.cells[1].className = label(r);
+    row.cells[1].title = r.error || r.reason || r.classification;
+  }
+  $("range").textContent = (matches.length ? start+1 : 0)+"–"+Math.min(start+100,matches.length)+" of "+matches.length;
+  $("prev").disabled = page===0;
+  $("next").disabled = start+100>=matches.length;
+}
+for(const id of ["search","category","sort"]) $(id).oninput = filter;
+$("direction").onclick = () => {direction *= -1; $("direction").textContent = direction===1 ? "Ascending" : "Descending"; filter()};
+$("prev").onclick = () => {page--;draw()};
+$("next").onclick = () => {page++;draw()};
+filter();
+</script></html>

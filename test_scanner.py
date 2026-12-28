@@ -367,9 +367,16 @@ class ScannerTests(unittest.TestCase):
         from desktop import Desktop
         from review import Review
         from scanner_engine import signature
-        root = tk.Tk()
+        from tkinterdnd2 import TkinterDnD
+        from types import SimpleNamespace
+        root = TkinterDnD.Tk()
         self.addCleanup(root.destroy)
-        Desktop(root)
+        desktop = Desktop(root)
+        selected = self.photo("space here.png", 3)
+        self.assertEqual(desktop.drop(SimpleNamespace(data="{" + str(selected) + "}")), "copy")
+        self.assertEqual(desktop.dropped, {Path(selected.name)})
+        desktop.source.set(str(self.source))
+        self.assertIsNone(desktop.dropped)
         path = self.photo("test.png", 1)
         window = Review(root, [(path, path.name, signature(path), "Review", "strong_nudenet", None)])
         deadline = time.monotonic() + 5
@@ -384,7 +391,29 @@ class ScannerTests(unittest.TestCase):
         self.assertIn(0, window.safe)
         window.mark(False)
         self.assertFalse(window.safe)
+        from gallery import Gallery
+        gallery = Gallery(window)
+        deadline = time.monotonic() + 4
+        button = gallery.grid.winfo_children()[0]
+        while not hasattr(button, "photo") and time.monotonic() < deadline:
+            root.update()
+            time.sleep(.01)
+        self.assertTrue(hasattr(button, "photo"))
+        gallery.close()
         window.close()
+
+    def test_drop_scope_and_html(self):
+        for name in ("keep.png", "ignore.png", "folder/x.png", "other/y.png"):
+            self.photo(name, 1)
+        result = self.scan(options={"dropped": frozenset([Path("keep.png"), Path("folder")])})
+        self.assertEqual(set(rows_from(result)), {"keep.png", str(Path("folder/x.png"))})
+        self.assertEqual(result.duplicates + result.cached, 1)
+        html = result.html.read_text(encoding="utf-8")
+        rows = json.loads(html.split('id="data">')[1].split("</script>")[0])
+        self.assertEqual(len(rows), 2)
+        self.assertGreater(int(rows[0]["size_bytes"]), 0)
+        self.assertGreater(int(rows[0]["modified_ms"]), 0)
+        self.assertNotIn("ignore.png", html)
 
     def test_exclude_before_limit(self):
         for name in ("Cache/x.png", "work/Private/y.png", "work/Private2/z.png"):

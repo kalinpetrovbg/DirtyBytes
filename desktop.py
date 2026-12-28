@@ -58,7 +58,9 @@ class Desktop:
         self.stop = None
         self.closing = False
         self.result_directory = None
+        self.dropped = None
         self.source = tk.StringVar()
+        self.source.trace_add("write", self.reset_drop)
         self.output = tk.StringVar()
         self.media = tk.StringVar(value="Images")
         self.video_mode = tk.StringVar(value=next(k for k, v in MODES.items() if v == "balanced"))
@@ -71,7 +73,7 @@ class Desktop:
         self.status = tk.StringVar(value="Choose a source and output folder.")
         self.inputs = []
 
-        window.title("DirtyBytes v1.5 · Local image and video scanner")
+        window.title("DirtyBytes v1.7 · Local image and video scanner")
         self.prefs = Preferences()
         self.retry = None
         self.threads = tk.StringVar(value="Auto")
@@ -96,6 +98,11 @@ class Desktop:
         folders.grid(sticky="ew")
         folders.columnconfigure(1, weight=1)
         self.folder_field(folders, 0, "Source", self.source)
+        self.drop_hint = ttk.Label(folders, text="Drop files or folders here, or choose a source above.")
+        self.drop_hint.grid(row=5, column=1, sticky="w")
+        if hasattr(window, "drop_target_register"):
+            window.drop_target_register("DND_Files")
+            window.dnd_bind("<<Drop>>", self.drop)
         self.folder_field(folders, 1, "Output folder", self.output)
         ttk.Label(folders, text="Media type").grid(row=2, column=0, sticky="w", padx=(0, 10), pady=4)
         media_picker = ttk.Combobox(folders, textvariable=self.media, values=tuple(MEDIA), state="readonly", width=15)
@@ -167,6 +174,8 @@ class Desktop:
                                         command=lambda: Review(window, self.flagged, self.safe, self.prefs))
         self.retry_button = ttk.Button(tools, text="Retry errors", state="disabled", command=self.retry_errors)
         self.retry_button.pack(side="left")
+        self.html_button = ttk.Button(tools, text="HTML report", state="disabled", command=lambda: os.startfile(self.html))
+        self.html_button.pack(side="left", padx=8)
         self.review_button.pack(side="left", padx=8)
         window.after(100, self.poll)
 
@@ -199,6 +208,29 @@ class Desktop:
                 suggested = source.parent / f"{source.name} - Photo Scan" if source.name else source / "Photo Scan"
                 self.output.set(str(suggested))
 
+    def reset_drop(self, *_):
+        self.dropped = None
+        self.drop_hint.configure(text="Drop files or folders here, or choose a source above.")
+
+    def drop(self, event):
+        if self.stop is not None or self.window.grab_current():
+            return "refuse_drop"
+        try:
+            paths = [Path(p) for p in self.window.tk.splitlist(event.data)]
+            if not paths or any(not p.is_absolute() or p.is_symlink() or p.is_junction() for p in paths):
+                raise ValueError("Drop local files or folders from one drive.")
+            root = Path(os.path.commonpath([p if p.is_dir() else p.parent for p in paths]))
+            chosen = frozenset(p.relative_to(root) for p in paths)
+        except (OSError, ValueError) as error:
+            messagebox.showerror("Could not select files", str(error), parent=self.window)
+            return "refuse_drop"
+        self.source.set(str(root))
+        self.dropped = chosen
+        self.drop_hint.configure(text=f"{len(chosen)} dropped items only · Choose a folder to clear selection")
+        if not self.output.get():
+            self.output.set(str(root.parent / (root.name + " - Photo Scan")))
+        return "copy"
+
     def save_settings(self):
         self.prefs.settings = {key: getattr(self, key).get() for key in self.settings}
         self.prefs.save()
@@ -216,7 +248,7 @@ class Desktop:
                 raise ValueError("Enter absolute folder paths, including the drive letter.")
             media = MEDIA[self.media.get()]
             options = ScanOptions(
-                source=Path(source),
+                source=Path(source), dropped=self.dropped,
                 threads=0 if self.threads.get() == "Auto" else int(self.threads.get()),
                 safe_keys=frozenset(self.prefs.safe),
                 exclude=tuple(self.exclude.get().split(",")),
@@ -238,6 +270,7 @@ class Desktop:
         self.begin(options)
 
     def begin(self, options):
+        self.html_button.configure(state="disabled")
         self.current = options
         self.safe = set()
         self.stop = ScanControl()
@@ -325,6 +358,9 @@ class Desktop:
                 messagebox.showerror("Scan error", payload, parent=self.window)
             else:
                 self.result_directory = payload.output
+                self.html = payload.html
+                if self.html:
+                    self.html_button.configure(state="normal")
                 self.status.set(summary_text(payload))
             self.set_busy(False)
         if self.stop:
@@ -341,6 +377,10 @@ class Desktop:
 
 def summary_text(summary):
     action = "Stopped" if summary.cancelled else "Complete"
+    reused = summary.cached + summary.duplicates
+    action += f"  •  AI skipped for {reused:,} files"
+    if summary.html_error:
+        action += f"  •  HTML failed: {summary.html_error}"
     errors = summary.counts["Error"] + summary.counts["FolderError"] + summary.copies["copy_error"]
     if summary.media == "videos":
         return (
@@ -358,6 +398,7 @@ def summary_text(summary):
 
 
 def launch():
-    root = tk.Tk()
+    from tkinterdnd2 import TkinterDnD
+    root = TkinterDnD.Tk()
     Desktop(root)
     root.mainloop()

@@ -18,6 +18,7 @@ from threading import Event
 from PIL import Image
 
 from duplicates import DuplicateIndex
+from report import html_report
 from models_runtime import MODEL_KEY, Classifier, Scores, gif_frames, read_image
 from video_runtime import VIDEO_EXTENSIONS, VIDEO_INTERVALS, video_frames
 
@@ -27,7 +28,7 @@ EXTENSIONS = extensions("images")
 REPORT_FIELDS = (
     "relative_path", "classification", "falconsai_nsfw", "nudenet_score",
     "nudenet_label", "cached", "duplicate_of", "copy_status", "output_path", "error",
-    "marked_safe", "reason", "detected_seconds", "falconsai_center", "falconsai_middle",
+    "size_bytes", "modified_ms", "marked_safe", "reason", "detected_seconds", "falconsai_center", "falconsai_middle",
 )
 READ_ERRORS = (OSError, ValueError, EOFError, SyntaxError,
                Image.DecompressionBombError, Image.DecompressionBombWarning)
@@ -48,6 +49,7 @@ class ScanOptions:
     exclude: tuple[str, ...] = ()
 
     threads: int = 0
+    dropped: frozenset[Path] | None = None
     retry: frozenset[Path] | None = None
     safe_keys: frozenset[str] = frozenset()
 
@@ -78,6 +80,8 @@ class ScanSummary:
     output: Path
     media: str
     report: Path | None = None
+    html: Path | None = None
+    html_error: str = ""
     found: int = 0
     processed: int = 0
     cached: int = 0
@@ -180,7 +184,12 @@ def open_cache(metadata, source):
         raise
 
 
-def enumerate_media(source, output, extensions, limit, stop, summary, folder_errors, exclude=(), retry=None):
+def enumerate_media(source, output, extensions, limit, stop, summary, folder_errors, exclude=(), retry=None, dropped=None):
+    ancestors = {parent for item in dropped or () for parent in item.parents}
+
+    def included(path):
+        return dropped is None or path in dropped or any(parent in dropped for parent in path.parents)
+
     excluded = {item.strip().replace("\\", "/").strip("/").casefold() for item in exclude}
     def on_error(error):
         folder_errors.append((Path(error.filename).relative_to(source), str(error)))
@@ -193,6 +202,9 @@ def enumerate_media(source, output, extensions, limit, stop, summary, folder_err
         kept = []
         for name in sorted(directories, key=str.casefold):
             child = folder / name
+            relative = child.relative_to(source)
+            if relative not in ancestors and not included(relative):
+                continue
             if (child == output or name.casefold() in excluded
                     or child.relative_to(source).as_posix().casefold() in excluded):
                 continue
@@ -208,7 +220,7 @@ def enumerate_media(source, output, extensions, limit, stop, summary, folder_err
             if stop.is_set():
                 return paths
             relative = (folder / name).relative_to(source)
-            if relative.suffix.lower() in extensions and (retry is None or relative in retry):
+            if relative.suffix.lower() in extensions and included(relative) and (retry is None or relative in retry):
                 paths.append(relative)
                 if len(paths) == limit:
                     return paths
@@ -331,7 +343,7 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
     with exclusive_scan(metadata), closing(open_cache(metadata, source)) as database:
         progress(f"Finding {kind}…", 0, 0)
         folder_errors = []
-        paths = enumerate_media(source, output, VIDEO_EXTENSIONS if video else EXTENSIONS, options.limit, stop, summary, folder_errors, options.exclude, options.retry)
+        paths = enumerate_media(source, output, VIDEO_EXTENSIONS if video else EXTENSIONS, options.limit, stop, summary, folder_errors, options.exclude, options.retry, options.dropped)
         summary.found = len(paths)
         summary.counts["FolderError"] = len(folder_errors)
         temporary_report = metadata / "results.tmp"
@@ -369,6 +381,7 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
                             model_key = f"{sequence_key}/gif"
                         partial_key = model_key if video or gif else f"{sequence_key}/still"
                         snapshot = signature(path)
+                        row.update(size_bytes=snapshot[0], modified_ms=snapshot[1] // 1_000_000)
                         kind = "video" if video else "gif" if gif else "image"
                         digest, original = duplicates.lookup(path, snapshot, kind)
                         if stop.is_set():
@@ -475,5 +488,10 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
             finally:
                 report.close()
                 temporary_report.replace(summary.report)
+        try:
+            verify_local_file(summary.report.with_suffix(".html"))
+            summary.html = html_report(summary.report)
+        except (OSError, ValueError, csv.Error) as error:
+            summary.html_error = str(error)
     summary.seconds = time.monotonic() - started
     return summary
