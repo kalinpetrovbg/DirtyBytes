@@ -108,6 +108,18 @@ The scanner first evaluates both models on the full frame. It stops on joint con
 
 After Windows setup, run `py -3.14 -I benchmark.py --rounds 3`. The benchmark verifies both models, warms them up, then times three modes in rotating order on eight generated PNGs, a six-second MP4 and copies of all nine files. It compares all six model calls per sampled frame, optimized inference, and optimized inference with exact duplicate detection. Each mode must produce the same classification reasons. The median includes decoding and duplicate checks where applicable. Setup, model loading, UI, database and file copying are excluded. Results depend on hardware, content and duplicate rate. The benchmark measures CPU throughput, not detection accuracy.
 
+### Example CPU results
+
+Linux on a virtualized Intel Xeon Platinum 8573C, ONNX Runtime 1.24.4, three rounds. The two verified ONNX models produced the same decisions for all 18 files in each mode.
+
+| Mode | Frames analyzed | Median seconds | Files per second |
+| --- | ---: | ---: | ---: |
+| Six model calls per frame | 22 | 29.381 | 0.61 |
+| Optimized inference | 22 | 13.079 | 1.38 |
+| Optimized with duplicate detection | 11 | 6.416 | 2.81 |
+
+Half the files were exact duplicates. The 2.04× speedup over optimized inference applies to this workload. Unique files have no duplicate inference to skip.
+
 ## Models and runtimes
 
 [Falconsai](https://huggingface.co/Falconsai/nsfw_image_detection), [Falconsai ONNX model](https://huggingface.co/onnx-community/nsfw_image_detection-ONNX), [NudeNet](https://github.com/notAI-tech/NudeNet/tree/v3), [ONNX Runtime Web](https://onnxruntime.ai/docs/get-started/with-javascript/web.html), [ONNX Runtime DirectML](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html).
