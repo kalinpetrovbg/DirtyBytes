@@ -113,6 +113,12 @@
                   step=".01" /></label>
             </div>
           </fieldset>
+          <label id="acceleration">AI processing
+            <select id="device">
+              <option value="auto">Auto · WebGPU or CPU</option>
+              <option value="cpu">CPU only</option>
+            </select>
+          </label>
           <label id="sampling" hidden>Video sampling
             <select id="videoMode"></select>
           </label>
@@ -154,7 +160,7 @@
               max="1"
               aria-label="Scan progress"
             ></progress>
-            <div class="metrics"><span id="rate">— files/s</span><span id="eta">Remaining —</span></div>
+            <div class="metrics"><span id="rate">— files/s</span><span id="duplicates">0 duplicates</span><span id="eta">Remaining —</span></div>
             <p id="status" role="status">Preparing local scanner…</p>
           </div>
           <div
@@ -218,6 +224,7 @@
               >Filter
               <select id="filter">
                 <option>All</option>
+                <option>Duplicates</option>
                 <option>NSFW</option>
                 <option>Review</option>
                 <option>Normal</option>
@@ -268,7 +275,7 @@
         </section>
       </div>
       <footer>
-        <span>DirtyBytes v1.2 · Falconsai + NudeNet · ONNX Runtime Web</span
+        <span>DirtyBytes v1.3 · Falconsai + NudeNet · ONNX Runtime Web</span
         ><a href="https://github.com/kalinpetrovbg/DirtyBytes#readme"
           >Desktop setup and documentation ↗</a
         >

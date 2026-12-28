@@ -17,6 +17,7 @@ from threading import Event
 
 from PIL import Image
 
+from duplicates import DuplicateIndex
 from models_runtime import MODEL_KEY, Classifier, Scores, gif_frames, read_image
 from video_runtime import VIDEO_EXTENSIONS, VIDEO_INTERVALS, video_frames
 
@@ -25,7 +26,7 @@ from config import CONFIG, RULES, THRESHOLDS, extensions
 EXTENSIONS = extensions("images")
 REPORT_FIELDS = (
     "relative_path", "classification", "falconsai_nsfw", "nudenet_score",
-    "nudenet_label", "cached", "copy_status", "output_path", "error",
+    "nudenet_label", "cached", "duplicate_of", "copy_status", "output_path", "error",
     "reason", "detected_seconds", "falconsai_center", "falconsai_middle",
 )
 READ_ERRORS = (OSError, ValueError, EOFError, SyntaxError,
@@ -73,6 +74,7 @@ class ScanSummary:
     found: int = 0
     processed: int = 0
     cached: int = 0
+    duplicates: int = 0
     skipped_links: int = 0
     counts: Counter = field(default_factory=Counter)
     copies: Counter = field(default_factory=Counter)
@@ -298,6 +300,7 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
         raise ValueError("Choose an output folder different from the source and its parent folders.")
     output.mkdir(parents=True, exist_ok=True)
     video = options.media == "videos"
+    duplicates = DuplicateIndex(signature, stop)
     report_name = "videos" if video else "results"
     kind = "videos" if video else "images"
     # Early exit and selection of the strongest frame depend on thresholds.
@@ -348,18 +351,25 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
                             model_key = f"{sequence_key}/gif"
                         partial_key = model_key if video or gif else f"{sequence_key}/still"
                         snapshot = signature(path)
+                        kind = "video" if video else "gif" if gif else "image"
+                        digest, original = duplicates.lookup(path, snapshot, kind)
+                        if stop.is_set():
+                            break
                         saved = database.execute("""
                             SELECT falconsai, nudenet, label, falconsai_center, falconsai_middle, detected_seconds
                             FROM scores
                             WHERE path = ? AND size = ? AND modified = ? AND model_key IN (?, ?)
                         """, (str(relative), *snapshot, model_key, partial_key)).fetchone()
-                        image = None if saved or video or gif else read_image(path)
+                        image = None if original or saved or video or gif else read_image(path)
                     except READ_ERRORS as error:
                         if not source.is_dir():
                             raise OSError("The source drive is unavailable. Reconnect it and resume.") from error
                         row["error"] = str(error)
                     else:
-                        if saved:
+                        if original:
+                            original_path, scores, detected = original
+                            row["duplicate_of"] = str(original_path)
+                        elif saved:
                             scores = Scores(*saved[:5])
                             detected = saved[5]
                             summary.cached += 1
@@ -389,7 +399,11 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
                                 raise OSError(row["error"])
                             if signature(path) != snapshot:
                                 raise OSError("The file changed during scanning. Scan again.")
-                            if not saved:
+                            if original:
+                                summary.duplicates += 1
+                            else:
+                                duplicates.remember(path, snapshot, kind, digest, (relative, scores, detected))
+                            if not saved or original:
                                 if scores.falconsai_middle < 0:
                                     model_key = partial_key
                                 database.execute("""
@@ -404,7 +418,7 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
                                 ))
                             classification, reason = options.classify(scores)
                             row.update(
-                                classification=classification, reason=reason, cached=int(bool(saved)),
+                                classification=classification, reason=reason, cached=int(bool(saved) and not original),
                                 detected_seconds=detected,
                                 falconsai_nsfw=round(scores.falconsai, 6),
                                 nudenet_score=round(scores.nudenet, 6), nudenet_label=scores.nudenet_label,

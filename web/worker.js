@@ -1,11 +1,8 @@
-import * as ort from "./runtime/ort.wasm.min.mjs";
+import { Backend } from "./backend.js";
 import { MODEL_SPECS, nudeScore, predictViews } from "./scanner.js";
-ort.env.wasm.numThreads = self.crossOriginIsolated
-  ? Math.min(4, navigator.hardwareConcurrency || 4)
-  : 1;
-ort.env.wasm.initTimeout = 20000;
-ort.env.wasm.wasmPaths = new URL("./runtime/", import.meta.url).href;
-let sessions;
+
+let ort, sessions, threads;
+const backend = new Backend(load, () => status("WebGPU unavailable. Switching to CPU…"));
 const status = (message) => postMessage({ status: message });
 async function modelBytes(spec) {
   let cache;
@@ -37,7 +34,18 @@ async function modelBytes(spec) {
   }
   return new Uint8Array(bytes);
 }
-async function load() {
+async function load(provider, adapter) {
+  if (sessions) {
+    await Promise.allSettled(sessions.map(session => session.release()));
+    sessions = null;
+  }
+  ort = provider === "webgpu"
+    ? await import("./runtime/ort.webgpu.min.mjs")
+    : await import("./runtime/ort.wasm.min.mjs");
+  ort.env.wasm.numThreads = threads;
+  ort.env.wasm.initTimeout = 20000;
+  ort.env.wasm.wasmPaths = new URL("./runtime/", import.meta.url).href;
+  if (adapter) ort.env.webgpu.adapter = adapter;
   const loaded = [];
   try {
     for (const spec of MODEL_SPECS) {
@@ -47,7 +55,7 @@ async function load() {
       try {
         loaded.push(
           await ort.InferenceSession.create(bytes, {
-            executionProviders: ["wasm"],
+            executionProviders: [provider],
             freeDimensionOverrides: {
               batch_size: 1,
               batch: 1,
@@ -124,23 +132,27 @@ async function predict(bitmap, options) {
   const x = Math.round(w / 8),
     y = Math.round(h / 8),
     top = Math.round(h * 0.15);
-  return predictViews(image, [
+  return backend.run(() => predictViews(image, [
     () => view(image, x, y, Math.max(1, w - 2 * x), Math.max(1, h - 2 * y)),
     () => view(image, 0, top, w, Math.max(1, h - 2 * top)),
-  ], falcons, nude, options);
+  ], falcons, nude, options));
 }
 self.onmessage = async ({ data }) => {
   try {
     if (data.type === "load") {
-      if (!sessions && data.singleThread) ort.env.wasm.numThreads = 1;
-      if (!sessions) await load();
-      postMessage({ result: { threads: ort.env.wasm.numThreads } });
-    } else if (data.type === "predict")
-      postMessage({ result: await predict(data.bitmap, data.options) });
+      threads = !data.singleThread && self.crossOriginIsolated
+        ? Math.min(4, navigator.hardwareConcurrency || 4) : 1;
+      await backend.start(data.preferGPU && !data.singleThread);
+      postMessage({ result: { threads, gpu: backend.gpu } });
+    } else if (data.type === "predict") {
+      const result = await predict(data.bitmap, data.options);
+      postMessage({ result, gpu: backend.gpu, threads });
+    }
   } catch (error) {
     postMessage({
       error: error.message || String(error),
       retrySingleThread: Boolean(error.retrySingleThread),
+      fatal: !sessions,
     });
   }
 };

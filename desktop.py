@@ -69,7 +69,7 @@ class Desktop:
         self.status = tk.StringVar(value="Choose a source and output folder.")
         self.inputs = []
 
-        window.title("DirtyBytes v1.2 · Local image and video scanner")
+        window.title("DirtyBytes v1.3 · Local image and video scanner")
         window.minsize(680, 480)
         window.columnconfigure(0, weight=1)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -288,12 +288,12 @@ def summary_text(summary):
     if summary.media == "videos":
         return (
             f"{action}  •  {summary.processed:,} / {summary.found:,} videos  •  "
-            f"{summary.cached:,} cached\nNSFW {summary.counts['NSFW']:,}  •  "
+            f"{summary.cached:,} cached  •  {summary.duplicates:,} duplicates\nNSFW {summary.counts['NSFW']:,}  •  "
             f"Review {summary.counts['Review']:,}  •  Copied {summary.copies['copied']:,}  •  Errors {errors:,}"
         )
     return (
         f"{action}  •  {summary.processed:,} / {summary.found:,} images  •  "
-        f"{summary.cached:,} from previous scans\n"
+        f"{summary.cached:,} cached  •  {summary.duplicates:,} duplicates\n"
         f"NSFW {summary.counts['NSFW']:,}  •  Review {summary.counts['Review']:,}  •  "
         f"Copied {summary.copies['copied']:,}  •  Errors {errors:,}  •  "
         f"Skipped linked folders {summary.skipped_links:,}"

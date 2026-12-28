@@ -51,6 +51,7 @@ export function nudeScore(data, dims, width, height) {
 export function csv(rows) {
   const fields = [
     "relative_path",
+    "duplicate_of",
     "media",
     "classification",
     "falconsai_nsfw",
@@ -105,11 +106,12 @@ export function sceneChanged(previous, pixels) {
 }
 
 export function resultIndex() {
-  const groups = { All: [], NSFW: [], Review: [], Normal: [], Error: [] };
+  const groups = { All: [], Duplicates: [], NSFW: [], Review: [], Normal: [], Error: [] };
   return {
     groups,
     add(row) {
       groups.All.push(row);
+      if (row.duplicate_of) groups.Duplicates.push(row);
       groups[row.classification].push(row);
     },
   };

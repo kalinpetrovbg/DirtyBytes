@@ -9,6 +9,7 @@ const percentage = (value) =>
 export function renderResults(results, busy, resultPage) {
   const rows = results.groups.All;
   const counts = results.groups;
+  $("duplicates").textContent = counts.Duplicates.length === 1 ? "1 duplicate" : counts.Duplicates.length + " duplicates";
   $("processed").textContent = rows.length;
   $("nsfw").textContent = counts.NSFW.length;
   $("reviewCount").textContent = counts.Review.length;
@@ -54,6 +55,11 @@ export function renderResults(results, busy, resultPage) {
     const tr = tbody.insertRow();
     const name = tr.insertCell();
     name.textContent = row.relative_path;
+    if (row.duplicate_of) {
+      const link = document.createElement("small");
+      link.textContent = "Duplicate of " + row.duplicate_of;
+      name.append(link);
+    }
     name.title = row.error || row.relative_path;
     const result = tr.insertCell();
     result.className = row.classification;

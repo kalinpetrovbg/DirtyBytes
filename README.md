@@ -1,8 +1,14 @@
 <img src="web/dirtybytes.svg" alt="DirtyBytes logo" width="120" />
 
-# DirtyBytes v1.2 — Local image and video scanner
+# DirtyBytes v1.3 — Local image and video scanner
 
 DirtyBytes detects nudity and sexually explicit content in **both images and videos**, using Falconsai and NudeNet. The two AI models run locally on your device. The browser application and the Windows desktop application never need to upload your media for analysis.
+
+## Exact duplicates
+
+The browser and Windows scanner reuse the first successful result for byte-identical files in the same scan. Each file keeps its own path, category, preview and copy behavior. **Duplicates** in the web filter shows the extra copies. The CSV column `duplicate_of` identifies the first file. Originals are never deleted or moved.
+
+The scanner compares sizes within each decoding group (still images, GIFs or videos) before reading matching candidates in 4 MiB blocks. Desktop uses SHA-256 and the browser chains SHA-256 over successive blocks. Fingerprints stay in memory for one scan. This adds disk reads for equal-sized files. Resized, edited and re-encoded media are treated as separate files.
 
 ## Reviewing a scan
 
@@ -15,13 +21,13 @@ DirtyBytes detects nudity and sexually explicit content in **both images and vid
 [Open DirtyBytes in your browser](https://kalinpetrovbg.github.io/DirtyBytes/)
 
 - Scan **images, videos, or both** in a single session. Images are selected by default. Choose a folder to scan its supported media, including all subfolders. In Chrome and Edge, the directory picker requests read-only access. Other browsers may display an upload permission prompt for folder selection; the files are processed locally.
-- Both AI models run in the browser using ONNX Runtime Web. DirtyBytes automatically uses up to four CPU threads when supported, with a single-thread fallback. The first run downloads approximately 356 MB of models; browser caching may speed up subsequent runs.
+- Both AI models run in the browser using ONNX Runtime Web. **Auto** attempts WebGPU on a compatible adapter. If GPU initialization or prediction fails, the browser switches to WebAssembly on CPU and retries the current prediction. Select **CPU only** to avoid GPU use. The active backend appears in the scanner. CPU mode uses up to four threads with a single-thread fallback. The first run downloads approximately 356 MB of models; browser caching may speed up subsequent runs.
 - Both images and videos can be `NSFW`, `Review`, or `Normal`. A single Review frame keeps the file in Review unless both models confirm the same frame. GIF frames are checked in sequence until confirmation. Browsers without GIF frame decoding report an error.
 - Stop cancels model preparation. During inference it stops after the current prediction. The table updates in batches while scanning.
 - Adjust the detection thresholds and optionally limit the number of files to scan. The elapsed-time counter displays scan duration, including model preparation.
 - Select a result card to filter the live results table by category, or select Processed to show all results. Export a CSV report, download flagged files individually, or copy flagged originals to a selected folder in browsers supporting the File System Access API.
 
-Use a current version of Chrome or Edge for the best folder-access experience. Image and video decoding depends on the browser and operating system. Files that cannot be decoded appear as errors in the report. The browser version uses CPU WebAssembly, requires enough memory to load both models, and retains image and video results for the current folder selection only. The desktop edition supports additional codecs, DirectML GPU acceleration, and persistent scan resumption.
+Use a current version of Chrome or Edge for the best folder-access experience. Image and video decoding depends on the browser and operating system. Files that cannot be decoded appear as errors in the report. The browser version requires enough memory to load both models, and retains image and video results for the current folder selection only. The desktop edition supports additional codecs, DirectML GPU acceleration, and persistent scan resumption.
 
 ## Windows desktop application
 
@@ -97,6 +103,10 @@ Both clients read [web/config.json](web/config.json) for model URLs, sizes, hash
 The scanner first evaluates both models on the full frame. It stops on joint confirmation and skips Falconsai crops that cannot affect the decision. Empty crop scores mean the model was not run on that view. With early confirmation the reported NudeNet score is the first confirming score, which may be lower than the maximum over every possible crop.
 
 [Shared test cases](classification_cases.json) compare optimized decisions with full evaluation on both platforms. Run `python -m unittest -v test_scanner` on Windows and `npm test --prefix web` for JavaScript. After building, `python web/browser_test.py` exercises the browser UI with synthetic files, Playwright Chromium, Pillow and FFmpeg. These tests use deterministic scores and do not measure real model accuracy.
+
+## Performance benchmark
+
+After Windows setup, run `py -3.14 -I benchmark.py --rounds 3`. The benchmark verifies both models, warms them up, then times three modes in rotating order on eight generated PNGs, a six-second MP4 and copies of all nine files. It compares all six model calls per sampled frame, optimized inference, and optimized inference with exact duplicate detection. Each mode must produce the same classification reasons. The median includes decoding and duplicate checks where applicable. Setup, model loading, UI, database and file copying are excluded. Results depend on hardware, content and duplicate rate. The benchmark measures CPU throughput, not detection accuracy.
 
 ## Models and runtimes
 

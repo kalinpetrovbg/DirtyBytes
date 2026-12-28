@@ -120,3 +120,49 @@ test("seek waits for a new frame and releases both snapshots", async () => {
     Object.assign(globalThis, original);
   }
 });
+
+import { duplicateIndex } from "./duplicates.js";
+import { Backend } from "./backend.js";
+
+test("duplicate detection checks content beyond the first chunk and preserves the first path", async () => {
+  const lookup = duplicateIndex({ checkpoint: () => {}, stopped: () => false });
+  const prefix = new Uint8Array(4 * 1024 * 1024);
+  const a = new Blob([prefix, "a"]), b = new Blob([prefix, "b"]);
+  (await lookup(a, "images")).remember("first.png");
+  const different = await lookup(b, "images");
+  assert.equal(different.original, undefined);
+  different.remember("other.png");
+  assert.equal((await lookup(new Blob([prefix, "a"]), "images")).original, "first.png");
+  assert.equal((await lookup(b, "images")).original, "other.png");
+  assert.equal((await lookup(a, "videos")).original, undefined);
+});
+
+test("CPU only, absent adapter and GPU initialization failure all use WASM", async () => {
+  for (const [prefer, adapter] of [[false, {}], [true, null], [true, {info: {isFallbackAdapter: true}}], [true, {}]]) {
+    const loads = [];
+    const engine = new Backend(provider => {
+      loads.push(provider);
+      if (provider === "webgpu") throw Error("unsupported operation");
+    }, () => {});
+    await engine.start(prefer, { requestAdapter: () => adapter });
+    assert.equal(engine.gpu, false);
+    assert.deepEqual(loads, prefer && adapter && !adapter.info?.isFallbackAdapter ? ["webgpu", "wasm"] : ["wasm"]);
+  }
+});
+
+test("device loss retries the same prediction once on CPU", async () => {
+  const loads = [];
+  const engine = new Backend(provider => loads.push(provider), () => {});
+  await engine.start(true, { requestAdapter: () => ({}) });
+  assert.equal(engine.gpu, true);
+  let attempts = 0;
+  const result = await engine.run(() => {
+    attempts++;
+    if (engine.gpu) throw Error("device lost");
+    return 17;
+  });
+  assert.equal(result, 17);
+  assert.equal(attempts, 2);
+  assert.deepEqual(loads, ["webgpu", "wasm"]);
+  await assert.rejects(engine.run(() => { throw Error("CPU failed"); }), /CPU failed/);
+});

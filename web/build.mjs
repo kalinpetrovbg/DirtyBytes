@@ -10,6 +10,8 @@ for (const name of [
   "app.js",
   "scanner.js",
   "files.js",
+  "duplicates.js",
+  "backend.js",
   "results.js",
   "media.js",
   "preview.js",
@@ -22,6 +24,9 @@ for (const name of [
 }
 for (const name of [
   "ort.wasm.min.mjs",
+  "ort.webgpu.min.mjs",
+  "ort-wasm-simd-threaded.jsep.mjs",
+  "ort-wasm-simd-threaded.jsep.wasm",
   "ort-wasm-simd-threaded.mjs",
   "ort-wasm-simd-threaded.wasm",
 ]) {

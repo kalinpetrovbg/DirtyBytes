@@ -80,6 +80,37 @@ class ScannerTests(unittest.TestCase):
             **kwargs,
         )
 
+    def test_exact_duplicates_keep_original_paths_and_skip_prediction(self):
+        image = self.photo("a.png", 1)
+        (self.source / "b.png").write_bytes(image.read_bytes())
+        (self.source / "c.png").write_bytes(image.read_bytes())
+        result = self.scan()
+        rows = rows_from(result)
+        self.assertEqual((self.model.calls, result.duplicates, result.processed), (1, 2, 3))
+        self.assertEqual(rows["a.png"]["duplicate_of"], "")
+        for name in ("b.png", "c.png"):
+            self.assertEqual(rows[name]["duplicate_of"], "a.png")
+            self.assertEqual((self.output / rows[name]["output_path"]).read_bytes(), image.read_bytes())
+        self.assertEqual(self.scan().duplicates, 2)
+        self.assertEqual(self.model.calls, 1)
+
+    def test_equal_size_different_bytes_are_scanned(self):
+        first = self.photo("a.bmp", 1)
+        second = self.photo("b.bmp", 3)
+        self.assertEqual(first.stat().st_size, second.stat().st_size)
+        result = self.scan()
+        self.assertEqual((self.model.calls, result.duplicates), (2, 0))
+        self.assertEqual(rows_from(result)["b.bmp"]["classification"], "Normal")
+
+    def test_duplicate_video_retains_timestamp(self):
+        path = self.source / "first.mp4"
+        write_video(path, [(0, 0, 0)] * 8)
+        (self.source / "second.mp4").write_bytes(path.read_bytes())
+        with patch.object(self.model, "predict", return_value=Scores(.9, .8)) as predict:
+            result = self.scan(options={"media": "videos", "report_only": True})
+            self.assertEqual((result.duplicates, predict.call_count), (1, 1))
+            self.assertEqual(float(rows_from(result)["second.mp4"]["detected_seconds"]), 0)
+
     def test_preview_copy_resume_and_nested_destination(self):
         first = self.photo("a/еднакво.png", 1)
         second = self.photo("b/еднакво.png", 2)

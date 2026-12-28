@@ -22,9 +22,15 @@ def run(browser, url, folder):
         window.terminations = 0;
         window.Worker = class {
           terminate() { window.terminations++; }
-          postMessage({type, bitmap}) {
+          postMessage({type, bitmap, singleThread, preferGPU}) {
             if (type === 'load') {
-              if (window.terminations) this.onmessage({data: {result: {threads: 1}}});
+              this.gpu = preferGPU && !singleThread;
+              if (window.terminations) this.onmessage({data: {result: {threads: 1, gpu:this.gpu}}});
+              return;
+            }
+            if (this.gpu) {
+              window.gpuFailed = true;
+              this.onerror({message: "Simulated GPU worker crash"});
               return;
             }
             window.predictions++;
@@ -65,6 +71,8 @@ def run(browser, url, folder):
             assert calls >= 5
         else:
             assert page.evaluate("predictions") == calls
+    assert page.evaluate("window.gpuFailed")
+    expect(page.locator("#engineInfo")).to_contain_text("CPU")
     video_row = page.locator("#rows tr").filter(has_text="test.webm")
     # Chromium can seek to the preceding frame at a timestamp boundary.
     match = re.search(r"00:00:(\d+\.\d+)", video_row.inner_text())
@@ -84,11 +92,17 @@ def run(browser, url, folder):
     expect(page.locator("#stage img")).to_be_visible()
     expect(page.locator("#stage")).to_have_class("covered")
     page.keyboard.press("Escape")
+    (folder / "copy.gif").write_bytes((folder / "test.gif").read_bytes())
+    page.locator("#folder").set_input_files(folder)
     page.select_option("#videoMode", "quick")
     page.locator("#start").click()
     expect(page.locator("#state")).to_have_text("Complete")
     expect(page.locator("#normal")).to_have_text("1")
-    expect(page.locator("#reviewCount")).to_have_text("1")
+    expect(page.locator("#reviewCount")).to_have_text("2")
+    expect(page.locator("#duplicates")).to_have_text("1 duplicate")
+    page.select_option("#filter", "Duplicates")
+    expect(page.locator("#rows tr")).to_have_count(1)
+    expect(page.locator("#rows")).to_contain_text("Duplicate of")
 
 
 if __name__ == "__main__":

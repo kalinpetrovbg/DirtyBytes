@@ -1,4 +1,5 @@
 import { thresholds, intervals, clock, ScanTimer, classify, fileType, csv, resultIndex, cacheKey } from "./scanner.js";
+import { duplicateIndex } from "./duplicates.js";
 import { scanVideo, scanGif } from "./media.js";
 import { renderResults, resultCards, rowFor } from "./results.js";
 import { collectFolder, download, copyFile } from "./files.js";
@@ -11,6 +12,7 @@ let files = [],
   worker,
   busy = false,
   stopped = false,
+  usingGPU = false,
   modelReady = false,
   resultPage = 0,
   scoresCache = new WeakMap();
@@ -131,6 +133,19 @@ function setBusy(value) {
   updateSelection();
   render();
 }
+$("device").onchange = () => {
+  worker?.terminate();
+  worker = null;
+  modelReady = false;
+  scoresCache = new WeakMap();
+  $("engineInfo").textContent = "AI processing will start with the next scan";
+};
+
+function showBackend({ gpu, threads = 1 }) {
+  usingGPU = Boolean(gpu);
+  $("engineInfo").textContent = gpu ? "Local AI · WebGPU" :
+    `Local AI · ${threads} CPU ${threads === 1 ? "thread" : "threads"}`;
+}
 function call(type, bitmap, singleThread = false, options) {
   return new Promise((resolve, reject) => {
     try {
@@ -152,10 +167,18 @@ function call(type, bitmap, singleThread = false, options) {
     worker.onmessage = ({ data }) => {
       if (data.status) status(data.status);
       else if (data.error) {
+        if (data.fatal) {
+          modelReady = false;
+          worker?.terminate();
+          worker = null;
+        }
         const error = Error(data.error);
         error.retrySingleThread = data.retrySingleThread;
         reject(error);
-      } else resolve(data.result);
+      } else {
+        if (data.gpu !== undefined) showBackend(data);
+        resolve(data.result);
+      }
     };
     worker.onerror = (e) => {
       modelReady = false;
@@ -165,8 +188,9 @@ function call(type, bitmap, singleThread = false, options) {
       error.retrySingleThread = true;
       reject(error);
     };
-    if (bitmap) worker.postMessage({ type, bitmap, options }, [bitmap]);
-    else worker.postMessage({ type, singleThread });
+    // Keep the source on the main thread during GPU inference for crash recovery.
+    if (bitmap) worker.postMessage({ type, bitmap, options }, usingGPU ? [] : [bitmap]);
+    else worker.postMessage({ type, singleThread, preferGPU: $("device").value === "auto" });
   });
 }
 async function prepareModels() {
@@ -186,11 +210,41 @@ async function prepareModels() {
       throw fallbackError;
     }
   }
-  const threads = result.threads || 1;
-  $("engineInfo").textContent =
-    `Local AI · ${threads} CPU ${threads === 1 ? "thread" : "threads"}`;
+  showBackend(result);
   modelReady = true;
 }
+async function predict(bitmap, options) {
+  if (!usingGPU) return call("predict", bitmap, false, options);
+  let timeout;
+  try {
+    return await Promise.race([
+      call("predict", bitmap, false, options),
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(Error("GPU prediction timed out.")), 30000);
+      }),
+    ]);
+  } catch (error) {
+    // The worker handles provider errors. A crash or hang needs a fresh CPU worker.
+    if (stopped) throw error;
+    worker?.terminate();
+    worker = null;
+    modelReady = false;
+    usingGPU = false;
+    status("Restarting AI on CPU…");
+    try {
+      const result = await call("load", null, true);
+      showBackend(result);
+      modelReady = true;
+    } finally {
+      cancelLoad = null;
+    }
+    return await call("predict", bitmap, false, options);
+  } finally {
+    clearTimeout(timeout);
+    bitmap.close();
+  }
+}
+
 function showResults(filter) {
   $("filter").value = filter;
   resultPage = 0;
@@ -306,10 +360,11 @@ $("start").onclick = async () => {
     $("pause").disabled = false;
     const controls = {
       checkpoint: () => resumeScan ? waitForResume() : undefined,
-      predict: bitmap => call("predict", bitmap, false, options),
+      predict: bitmap => predict(bitmap, options),
       stopped: () => stopped,
       status,
     };
+    const lookup = duplicateIndex(controls);
     let lastRender = 0;
     for (const entry of queue) {
       if (resumeScan) await waitForResume();
@@ -320,14 +375,19 @@ $("start").onclick = async () => {
         const file = await entry.getFile();
         const gif = /\.gif$/i.test(file.name);
         const sequence = media === "videos" || gif;
+        const { original, remember } = await lookup(file, gif ? "gif" : media);
+        if (stopped) break;
         const cached = scoresCache.get(entry);
         const key = cacheKey(file, options, sequence || cached?.partial);
-        let result = cached?.key === key ? cached.result : null;
+        let result = original?.result ?? (cached?.key === key ? cached.result : null);
         if (!result) {
           if (media === "videos") result = await scanVideo(file, options, controls);
           else if (gif) result = await scanGif(file, options, controls);
           else result = { scores: await controls.predict(await createImageBitmap(file)) };
           if (!result || stopped) break;
+        }
+        if (!original) remember({ path: entry.path, result });
+        if (original || cached?.key !== key) {
           const partial = result.scores.falconsai_middle == null;
           scoresCache.set(entry, { key: cacheKey(file, options, sequence || partial), result, partial });
         }
@@ -337,8 +397,10 @@ $("start").onclick = async () => {
         results.add({
           ...rowFor(file, entry.path, media, result.scores, classification, reason),
           detected_seconds: result.detected_seconds,
+          duplicate_of: original?.path,
         });
       } catch (error) {
+        if (stopped) break;
         results.add({
           relative_path: entry.path,
           media,

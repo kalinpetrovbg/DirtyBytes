@@ -967,12 +967,12 @@ a:focus-visible {
   }
 }
 
-#sampling:not([hidden]) {
+#acceleration, #sampling:not([hidden]) {
   display: grid;
   gap: 6px;
   margin-bottom: 12px;
 }
-#videoMode {
+#device, #videoMode {
   width: 100%;
   min-width: 0;
 }
