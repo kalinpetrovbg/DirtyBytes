@@ -54,7 +54,7 @@ export function csv(rows) {
     "duplicate_of",
     "media",
     "classification",
-    "marked_safe",
+    "marked_safe", "size_bytes", "modified_ms", "cached",
     "falconsai_nsfw",
     "nudenet_score",
     "nudenet_label",
@@ -111,8 +111,10 @@ export function resultIndex() {
   return {
     groups,
     selected: new Set(),
+    cached: 0,
     add(row) {
       groups.All.push(row);
+      if (row.cached && !row.duplicate_of) this.cached++;
       if (row.duplicate_of) groups.Duplicates.push(row);
       groups[row.marked_safe ? "Safe" : row.classification].push(row);
     },

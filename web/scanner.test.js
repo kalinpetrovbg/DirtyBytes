@@ -182,3 +182,25 @@ test("score filters combine both model minima with a case-insensitive path", () 
   assert.ok(!matchesFilter(row, "trip", 61, 51));
   assert.ok(!matchesFilter(row, "other", 0, 0));
 });
+
+test("dropped folders read every batch and retain nested paths", async () => {
+  const { droppedFiles } = await import("./files.js");
+  function directory(batches) {
+    return {isDirectory:true, createReader:() => ({readEntries:ok => ok(batches.shift() || [])})};
+  }
+  const file = (name, fullPath) => ({name, fullPath, file:ok => ok({name})});
+  const folder = directory([[file("a.jpg","/root/a.jpg")],
+    [directory([[file("b.mp4","/root/sub/b.mp4"), file("skip.txt","/root/sub/skip.txt")]])]]);
+  const rows = await droppedFiles({items:[{kind:"file",webkitGetAsEntry:() => folder}]});
+  assert.deepEqual(rows.map(row => row.path), ["root/a.jpg","root/sub/b.mp4"]);
+  assert.equal((await rows[1].getFile()).name, "b.mp4");
+});
+
+test("reused file count never counts a duplicate as a second cache hit", () => {
+  const index = resultIndex();
+  index.add({classification:"NSFW", cached:true});
+  index.add({classification:"NSFW", cached:true, duplicate_of:"a.jpg"});
+  index.add({classification:"Normal"});
+  assert.equal(index.cached, 1);
+  assert.equal(index.cached + index.groups.Duplicates.length, 2);
+});

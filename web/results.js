@@ -3,11 +3,15 @@ import { rememberSafe } from "./preferences.js";
 import { download } from "./files.js";
 import { openPreview } from "./preview.js";
 const $ = id => document.getElementById(id);
-const resultPageSize = 500;
+import { fillGallery } from "./gallery.js";
 export const resultCards = [...document.querySelectorAll(".stats [data-filter]")];
 const percentage = (value) =>
   Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "—";
 export function renderResults(results, busy, resultPage, refresh) {
+  const gallery = $("gallery").getAttribute("aria-pressed") === "true";
+  const cards = [];
+  const resultPageSize = gallery ? 24 : 500;
+  $("rows").closest("table").classList.toggle("gallery", gallery);
   const rows = results.groups.All;
   const counts = results.groups;
   $("duplicates").textContent = counts.Duplicates.length === 1 ? "1 duplicate" : counts.Duplicates.length + " duplicates";
@@ -18,6 +22,9 @@ export function renderResults(results, busy, resultPage, refresh) {
   $("retry").hidden = busy || !counts.Error.length;
   $("errors").textContent = counts.Error.length;
   $("report").disabled = !rows.length;
+  $("htmlReport").disabled = !rows.length || busy;
+  $("reuse").textContent = "AI skipped for " + (results.cached + counts.Duplicates.length) +
+    " files · " + results.cached + " cached";
   $("copy").disabled =
     busy || (!counts.NSFW.length && !counts.Review.length) || !window.showDirectoryPicker;
   const filter = $("filter").value;
@@ -26,7 +33,14 @@ export function renderResults(results, busy, resultPage, refresh) {
   }
   const text = $("search").value.trim().toLowerCase();
   const f = Number($("minF").value), n = Number($("minN").value);
-  const visible = text || f || n ? counts[filter].filter(row => matchesFilter(row, text, f, n)) : counts[filter];
+  let visible = text || f || n ? counts[filter].filter(row => matchesFilter(row, text, f, n)) : counts[filter];
+  const sort = $("sort").value;
+  $("direction").disabled = !sort;
+  if (sort) {
+    const direction = $("direction").textContent === "Ascending" ? 1 : -1;
+    visible = visible.slice().sort((a,b) => a[sort] == null || b[sort] == null
+      ? Number(a[sort] == null) - Number(b[sort] == null) : direction*(a[sort]-b[sort]));
+  }
   function selection() {
     $("selectionTools").hidden = !results.selected.size;
     $("copySelected").disabled = busy || !window.showDirectoryPicker;
@@ -38,8 +52,11 @@ export function renderResults(results, busy, resultPage, refresh) {
     Math.ceil(visible.length / resultPageSize) - 1,
   );
   resultPage = Math.min(resultPage, oldestPage);
-  const end = visible.length - resultPage * resultPageSize;
-  const start = Math.max(0, end - resultPageSize);
+  const offset = resultPage * resultPageSize;
+  const end = sort ? Math.min(visible.length, offset + resultPageSize) : visible.length - offset;
+  const start = sort ? offset : Math.max(0, end - resultPageSize);
+  $("olderResults").textContent = sort ? "Next" : "Older";
+  $("newerResults").textContent = sort ? "Previous" : "Newer";
   $("resultPagination").hidden = oldestPage === 0;
   $("resultRange").textContent = visible.length
     ? `Showing ${start + 1}–${end} of ${visible.length} results`
@@ -65,6 +82,12 @@ export function renderResults(results, busy, resultPage, refresh) {
     const tr = tbody.insertRow();
     const name = tr.insertCell();
     name.textContent = row.relative_path;
+    if (row.file) {
+      const info = document.createElement("small");
+      info.textContent = row.size_bytes.toLocaleString() + " B · " + new Date(row.modified_ms).toLocaleString();
+      name.append(info);
+      if (gallery && !busy) cards.push([name,row]);
+    }
     if (row.duplicate_of) {
       const link = document.createElement("small");
       link.textContent = "Duplicate of " + row.duplicate_of;
@@ -106,6 +129,7 @@ export function renderResults(results, busy, resultPage, refresh) {
         results.selected.delete(row);
         const snapshot = rows.slice();
         for (const group of Object.values(counts)) group.length = 0;
+        results.cached = 0;
         for (const item of snapshot) results.add(item);
         refresh();
       };
@@ -122,6 +146,7 @@ export function renderResults(results, busy, resultPage, refresh) {
       action.append(button);
     } else action.textContent = "—";
   }
+  if (gallery) fillGallery(cards);
   return resultPage;
 }
 

@@ -3,7 +3,7 @@ import { allowedPath, thresholds, intervals, clock, ScanTimer, classify, fileTyp
 import { duplicateIndex } from "./duplicates.js";
 import { scanVideo, scanGif } from "./media.js";
 import { renderResults, resultCards, rowFor } from "./results.js";
-import { collectFolder, download, copyFile } from "./files.js";
+import { collectFolder, download, copyFile, droppedFiles, exportHTML } from "./files.js";
 const $ = (id) => document.getElementById(id);
 let files = [],
   folderName = "",
@@ -81,6 +81,31 @@ function pick(name, entries) {
       : "No supported media files found in this folder.",
   );
 }
+const zone = document.querySelector(".folder-picker");
+document.addEventListener("dragover", event => {
+  event.preventDefault();
+  if (!busy) zone.classList.add("dragging");
+});
+document.addEventListener("dragleave", event => {
+  if (!event.relatedTarget) zone.classList.remove("dragging");
+});
+document.addEventListener("drop", async event => {
+  event.preventDefault();
+  zone.classList.remove("dragging");
+  if (busy || document.querySelector("dialog[open]")) return;
+  setBusy(true);
+  $("stop").disabled = true;
+  status("Reading dropped files…");
+  try {
+    const entries = await droppedFiles(event.dataTransfer);
+    if (entries.length) pick("Dropped files", entries);
+    else status("No supported files dropped. Try Choose folder.");
+  } catch (error) {
+    status(error.message);
+  } finally {
+    setBusy(false);
+  }
+});
 $("chooseFolder").onclick = async () => {
   if (busy) return;
   if (typeof window.showDirectoryPicker !== "function") {
@@ -266,7 +291,18 @@ function showResults(filter) {
 for (const card of resultCards) {
   card.onclick = () => showResults(card.dataset.filter);
 }
-$("filter").onchange = () => showResults($("filter").value);
+$("filter").onchange = $("sort").onchange = () => showResults($("filter").value);
+$("direction").onclick = () => {
+  $("direction").textContent = $("direction").textContent === "Descending" ? "Ascending" : "Descending";
+  showResults($("filter").value);
+};
+$("gallery").onclick = () => {
+  const active = $("gallery").getAttribute("aria-pressed") !== "true";
+  $("gallery").setAttribute("aria-pressed", String(active));
+  $("gallery").textContent = active ? "Table view" : "Blurred gallery";
+  showResults($("filter").value);
+};
+$("htmlReport").onclick = () => exportHTML(rows).catch(e => status(e.message));
 $("olderResults").onclick = () => {
   resultPage++;
   render();
@@ -417,6 +453,9 @@ async function scan(retry) {
         const keyForSafe = ["Review", "NSFW"].includes(classification)
           ? await safeKey(entry.path, file) : null;
         results.add({
+          cached: !original && cached?.key === key,
+          size_bytes: file.size,
+          modified_ms: file.lastModified,
           safeKey: keyForSafe,
           marked_safe: isSafe(keyForSafe),
           ...rowFor(file, entry.path, media, result.scores, classification, reason),

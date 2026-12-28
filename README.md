@@ -1,8 +1,15 @@
 <img src="web/dirtybytes.svg" alt="DirtyBytes logo" width="120" />
 
-# DirtyBytes v1.5 — Local image and video scanner
+# DirtyBytes v1.7 — Local image and video scanner
 
 DirtyBytes detects nudity and sexually explicit content in **both images and videos**, using Falconsai and NudeNet. The two AI models run locally on your device. The browser application and the Windows desktop application never need to upload your media for analysis.
+
+## Browsing results in v1.7
+
+- Drop files or folders onto the window, select the appropriate media type and start the scan. Windows accepts Explorer selections on one drive and uses the common source folder. Choosing or editing the source clears that selection. In browsers without directory drop support, use **Choose folder**. Exclusions and limits still apply.
+- Select **Blurred gallery** after scanning. Web displays 24 entries per page and Windows **Review flagged** displays 12. Select a thumbnail to open a covered preview, then use **Reveal**. Thumbnails are generated locally on demand. Sort by Falconsai or NudeNet score, size or modification time. Sorting keeps the original scan order available.
+- **AI skipped** counts files that reused a previous result. Each file contributes at most once, even if a duplicate also has cached scores. This counts whole file analyses, not frames, model calls or estimated time savings.
+- Select **HTML** in Web to export all results including current Safe decisions. Windows writes a matching HTML report beside each CSV in `_scanner` at scan time. Open **HTML report** to view it. The standalone report supports search, category filtering, sorting and pagination offline. Reports include paths, scores and metadata. Treat them as private. No media or thumbnails are embedded.
 
 ## Local settings and review
 

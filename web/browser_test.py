@@ -71,6 +71,7 @@ def run(browser, url, folder):
             assert calls >= 5
         else:
             assert page.evaluate("predictions") == calls
+            expect(page.locator("#reuse")).to_contain_text("AI skipped for 2 files")
     assert page.evaluate("window.gpuFailed")
     expect(page.locator("#engineInfo")).to_contain_text("CPU")
     video_row = page.locator("#rows tr").filter(has_text="test.webm")
@@ -102,6 +103,26 @@ def run(browser, url, folder):
     expect(page.locator("#normal")).to_have_text("1")
     expect(page.locator("#reviewCount")).to_have_text("2")
     expect(page.locator("#duplicates")).to_have_text("1 duplicate")
+    page.select_option("#sort", "size_bytes")
+    expect(page.locator("#rows tr").first).to_contain_text("test.webm")
+    page.locator("#direction").click()
+    expect(page.locator("#rows tr").first).to_contain_text(".gif")
+    page.locator("#gallery").click()
+    expect(page.locator("#rows canvas")).to_have_count(3)
+    page.locator(".thumb").first.click()
+    expect(page.locator("#stage")).to_have_class("covered")
+    page.keyboard.press("Escape")
+    page.locator("#gallery").click()
+    page.select_option("#sort", "")
+    with page.expect_download() as downloaded:
+        page.locator("#htmlReport").click()
+    report = browser.new_page()
+    report.set_content(downloaded.value.path().read_text(encoding="utf-8"))
+    expect(report.locator("#rows tr")).to_have_count(3)
+    expect(report.locator("#summary")).to_contain_text("1 file analyses reused")
+    report.locator("#search").fill("webm")
+    expect(report.locator("#rows tr")).to_have_count(1)
+    report.close()
     page.select_option("#filter", "Duplicates")
     expect(page.locator("#rows tr")).to_have_count(1)
     expect(page.locator("#rows")).to_contain_text("Duplicate of")
@@ -156,6 +177,12 @@ def run(browser, url, folder):
     expect(page.locator("#status")).to_contain_text("1 of 1 files")
     expect(page.locator("#processed")).to_have_text("4")
     expect(page.locator("#reviewCount")).to_have_text("1")
+    page.evaluate("""() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(["broken"], "dropped.png"));
+      document.dispatchEvent(new DragEvent("drop", {dataTransfer:transfer}));
+    }""")
+    expect(page.locator("#selection")).to_contain_text("1 selected for scanning")
 
 
 if __name__ == "__main__":

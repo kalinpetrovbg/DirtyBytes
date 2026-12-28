@@ -10,6 +10,8 @@ for (const name of [
   "app.js",
   "scanner.js",
   "files.js",
+  "gallery.js",
+  "report.html",
   "duplicates.js",
   "backend.js",
   "preferences.js",
