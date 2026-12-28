@@ -46,3 +46,42 @@ $("clearHistory").onclick = () => {
   write("history", history);
   display();
 };
+
+export function restoreSettings() {
+  const fields = ["high", "review", "nude", "exclude", "videoMode", "device", "threads", "limit"];
+  const saved = read("settings", {});
+  const modes = [...document.querySelectorAll("[name=mode]")];
+  for (const id of fields) {
+    const field = $(id);
+    if (typeof saved[id] !== "string") continue;
+    if (field.options && ![...field.options].some(o => o.value === saved[id])) continue;
+    field.value = saved[id];
+  }
+  for (const input of modes) if (input.value === saved.mode) input.checked = true;
+  function save() {
+    const settings = Object.fromEntries(fields.map(id => [id, $(id).value]));
+    settings.mode = modes.find(input => input.checked).value;
+    write("settings", settings);
+  }
+  for (const field of [...fields.map($), ...modes]) field.addEventListener("input", save);
+}
+
+// Hash only metadata so large videos need no additional reads.
+export async function safeKey(path, file) {
+  const identity = JSON.stringify([path, file.size, file.lastModified]);
+  if (!crypto.subtle) return null;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity));
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+}
+const stored = read("safe", []);
+const safe = new Set(Array.isArray(stored) ? stored : []);
+export function isSafe(key) { return safe.has(key); }
+export function rememberSafe(key, value) {
+  if (!key) {
+    $("status").textContent = "Secure storage unavailable. Safe applies to this scan only.";
+    return;
+  }
+  if (value) safe.add(key);
+  else safe.delete(key);
+  write("safe", [...safe]);
+}

@@ -404,6 +404,7 @@ class ScannerTests(unittest.TestCase):
         prefs.save()
         saved = Preferences(prefs.path)
         self.assertEqual(saved.settings, prefs.settings)
+        self.assertIn(safe_key(path.resolve(), signature(path)), saved.safe)
         self.assertNotIn("one.png", prefs.path.read_text())
         self.assertNotIn(safe_key(path, (snapshot[0]+1, snapshot[1])), saved.safe)
         self.assertNotIn(safe_key(path, (snapshot[0], snapshot[1]+1)), saved.safe)

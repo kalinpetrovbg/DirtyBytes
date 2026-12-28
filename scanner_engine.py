@@ -217,7 +217,7 @@ def enumerate_media(source, output, extensions, limit, stop, summary, folder_err
 
 def safe_key(path, snapshot):
     # Reuse the score cache identity without rereading video contents.
-    key = repr((os.path.normcase(str(path)), *snapshot))
+    key = repr((os.path.normcase(str(path.resolve())), *snapshot))
     return hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
 
 
@@ -444,7 +444,7 @@ def run_scan(options, stop=None, progress=None, classifier_factory=Classifier, o
                                 falconsai_center=round(scores.falconsai_center, 6) if scores.falconsai_center >= 0 else None,
                                 falconsai_middle=round(scores.falconsai_middle, 6) if scores.falconsai_middle >= 0 else None,
                             )
-                            safe = classification in {"Review", "NSFW"} and safe_key(path, snapshot) in options.safe_keys
+                            safe = bool(options.safe_keys) and classification in {"Review", "NSFW"} and safe_key(path, snapshot) in options.safe_keys
                             row["marked_safe"] = int(safe)
                             if on_flag and classification in {"Review", "NSFW"}:
                                 on_flag(path, relative, snapshot, classification, reason, detected, scores)

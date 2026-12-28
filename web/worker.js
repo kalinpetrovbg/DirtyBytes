@@ -141,7 +141,7 @@ self.onmessage = async ({ data }) => {
   try {
     if (data.type === "load") {
       threads = !data.singleThread && self.crossOriginIsolated
-        ? Math.min(4, navigator.hardwareConcurrency || 4) : 1;
+        ? Math.min(4, data.threads || 4, navigator.hardwareConcurrency || 4) : 1;
       await backend.start(data.preferGPU && !data.singleThread);
       postMessage({ result: { threads, gpu: backend.gpu } });
     } else if (data.type === "predict") {

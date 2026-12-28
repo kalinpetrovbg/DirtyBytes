@@ -1,4 +1,4 @@
-import { recordScan } from "./preferences.js";
+import { recordScan, restoreSettings, isSafe, safeKey } from "./preferences.js";
 import { allowedPath, thresholds, intervals, clock, ScanTimer, classify, fileType, csv, resultIndex, cacheKey } from "./scanner.js";
 import { duplicateIndex } from "./duplicates.js";
 import { scanVideo, scanGif } from "./media.js";
@@ -24,6 +24,7 @@ for (const [key, seconds] of Object.entries(intervals)) {
   $("videoMode").add(new Option(title + " · " + seconds + " s" + extra, key));
 }
 $("videoMode").value = "balanced";
+restoreSettings();
 
 function render() {
   resultPage = renderResults(results, busy, resultPage, render);
@@ -144,7 +145,7 @@ function setBusy(value) {
   updateSelection();
   render();
 }
-$("device").onchange = () => {
+$("threads").onchange = $("device").onchange = () => {
   worker?.terminate();
   worker = null;
   modelReady = false;
@@ -201,7 +202,7 @@ function call(type, bitmap, singleThread = false, options) {
     };
     // Keep the source on the main thread during GPU inference for crash recovery.
     if (bitmap) worker.postMessage({ type, bitmap, options }, usingGPU ? [] : [bitmap]);
-    else worker.postMessage({ type, singleThread, preferGPU: $("device").value === "auto" });
+    else worker.postMessage({ type, singleThread, threads: Number($("threads").value), preferGPU: $("device").value === "auto" });
   });
 }
 async function prepareModels() {
@@ -309,7 +310,9 @@ $("stop").onclick = () => {
   $("stop").disabled = true;
   status("Stopping after the current inference…");
 };
-$("start").onclick = async () => {
+$("start").onclick = () => scan(false);
+$("retry").onclick = () => scan(true);
+async function scan(retry) {
   const options = {
     sampling: $("videoMode").value,
     high: Number($("high").value),
@@ -336,7 +339,13 @@ $("start").onclick = async () => {
     );
     return;
   }
-  const queue = selected().slice(0, limit);
+  const previous = retry ? results : null;
+  const failed = new Set(previous?.groups.Error.map(row => row.relative_path));
+  const queue = retry ? selected().filter(entry => failed.has(entry.path)) : selected().slice(0, limit);
+  if (retry && !queue.length) {
+    status("No failed files match the current media and folder settings.");
+    return;
+  }
   if (!queue.length) return;
   results = resultIndex();
   rows = results.groups.All;
@@ -405,7 +414,11 @@ $("start").onclick = async () => {
         const [classification, reason] = sequence
           ? [result.classification, result.reason]
           : classify(result.scores, options);
+        const keyForSafe = ["Review", "NSFW"].includes(classification)
+          ? await safeKey(entry.path, file) : null;
         results.add({
+          safeKey: keyForSafe,
+          marked_safe: isSafe(keyForSafe),
           ...rowFor(file, entry.path, media, result.scores, classification, reason),
           detected_seconds: result.detected_seconds,
           duplicate_of: original?.path,
@@ -442,9 +455,17 @@ $("start").onclick = async () => {
     clearInterval(elapsedTimer);
     updateElapsed();
     recordScan(results.groups, $("scanTime").textContent, $("state").textContent);
+    if (previous) {
+      const replacements = new Map(rows.map(row => [row.relative_path, row]));
+      results = resultIndex();
+      for (const row of previous.groups.All)
+        results.add(replacements.get(row.relative_path) ?? row);
+      results.selected = previous.selected;
+      rows = results.groups.All;
+    }
     setBusy(false);
   }
-};
+}
 $("copy").onclick = () => startCopy(false);
 $("copySelected").onclick = () => startCopy(true);
 async function startCopy(selectedOnly) {

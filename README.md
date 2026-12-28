@@ -1,14 +1,19 @@
 <img src="web/dirtybytes.svg" alt="DirtyBytes logo" width="120" />
 
-# DirtyBytes v1.4 — Local image and video scanner
+# DirtyBytes v1.5 — Local image and video scanner
 
 DirtyBytes detects nudity and sexually explicit content in **both images and videos**, using Falconsai and NudeNet. The two AI models run locally on your device. The browser application and the Windows desktop application never need to upload your media for analysis.
 
 ## Local settings and review
 
+- Both interfaces remember media type, thresholds, exclusions, sampling, device, CPU threads and file limit. Windows also remembers report-only mode. Check the settings before starting a scan. Folder access must be granted again. Windows preferences live in `%LOCALAPPDATA%/DirtyBytes/preferences.json`. The browser uses local storage. CLI scans use explicit arguments independently of GUI preferences.
+- **CPU threads** limits ONNX inference to 1–6 threads on Windows (CLI `--threads`) or 1–4 in supported browsers. Auto uses the available hardware up to those limits. Video decoding and GPU execution have separate resource needs.
+- **Retry errors** processes failed files only. The browser keeps successful rows and retries failed entries matching the current selection. Reselect a folder if the browser holds stale files. Windows reuses the previous scan settings, including automatic copying if enabled, and writes a separate `results-retry.csv` or `videos-retry.csv`. This includes failed automatic copies. For unreadable directories, restore access and start a regular scan.
+- **Copy selected** runs in the background. Keep the Windows review window open until copying finishes.
+
 - Switch between light and dark mode. Each app keeps its own theme and up to 30 scan summaries locally. History contains dates, durations, status and counts without filenames or previews. **Clear history** removes these summaries. Reports and resume data are stored separately.
 - Exclude folders before applying the file limit. Enter comma-separated names or paths relative to the selected root, such as `Private, Work/Archive`. A folder name matches at any depth. Matching ignores case. The Windows CLI accepts repeated `--exclude` options.
-- Filter by path and minimum scores for either model. Use **Mark as safe** to omit a false positive from subsequent copies during this scan. You can undo the decision. The original model scores and scan history remain unchanged. The web CSV includes `marked_safe`. The desktop CSV records the scan before manual review.
+- Filter by path and minimum scores for either model. Use **Mark as safe** to omit a false positive from subsequent copies, including future GUI scans. Undo the decision in review. Each app stores a local hash of the path, file size and modification time. No additional media reads are required. A replacement with identical metadata can inherit a decision. Browsers only expose paths starting at the chosen folder name, so distinct roots with identical names can also match. The original model scores and scan history remain unchanged. Both CSVs include `marked_safe`. The desktop CSV records the state at scan time, before manual review.
 - Use the checkboxes in supported browsers or Ctrl/Shift in **Review flagged** on Windows, then choose **Copy selected**. On Windows, enable report-only mode before scanning to review files before copying. Marking a file safe never removes a copy already made.
 
 ## Exact duplicates
@@ -38,11 +43,13 @@ Use a current version of Chrome or Edge for the best folder-access experience. I
 
 ## Windows desktop application
 
-Standalone application for Windows 10/11 (x64). It processes images and video frames locally with Falconsai and NudeNet. An internet connection is needed for the initial download of dependencies and models. The models occupy approximately 356 MB in total.
+Standalone application for Windows 10/11 (x64). It processes images and video frames locally with Falconsai and NudeNet. For the portable edition, open the latest successful [Windows portable build](https://github.com/kalinpetrovbg/DirtyBytes/actions/workflows/portable.yml), sign in to GitHub and download the ZIP under **Artifacts**. Extract the whole archive and launch `DirtyBytes.exe`. Keep the accompanying `_internal` folder. The package includes Python and both models. GitHub expires build artifacts after its retention period.
+
+Running from source requires an internet connection for the initial download of dependencies and models. The models occupy approximately 356 MB in total.
 
 ### Getting started
 
-1. Download the [repository ZIP](https://github.com/kalinpetrovbg/DirtyBytes/archive/refs/heads/main.zip), extract it, and open `Start Scanner.cmd`. On first launch, the script runs setup automatically. Python 3.14 x64 with the Python Launcher and Tcl/Tk is required. If you move the application, copy its entire directory.
+1. If using the portable app, skip to step 2. For source setup, download the [repository ZIP](https://github.com/kalinpetrovbg/DirtyBytes/archive/refs/heads/main.zip), extract it, and open `Start Scanner.cmd`. On first launch, the script runs setup automatically. Python 3.14 x64 with the Python Launcher and Tcl/Tk is required. If you move the application, copy its entire directory.
 2. Select your source image or video folder, or enter the letter of an external drive, such as `E:\`. Select an output folder, such as `D:\Photo Scan`. It can also be a subfolder of the scanned drive, such as `E:\Photo Scan`. The scanner skips the output folder during traversal.
 3. For an image test, enter a file limit of `500` and enable report-only mode. The limit selects the first files encountered during traversal. For a representative sample, prepare a separate folder containing photos from different parts of your archive.
 4. Start or resume the scan, then open the results. The report is saved as `_scanner\results.csv`. If Excel displays everything in a single column, import the CSV as UTF-8 with a semicolon delimiter.

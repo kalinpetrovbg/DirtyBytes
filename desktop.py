@@ -312,7 +312,7 @@ class Desktop:
             if event == "finished":
                 self.update_metrics(payload.processed, payload.found)
                 self.safe = {i for i, (path, _, snapshot, *_) in enumerate(self.flagged)
-                             if safe_key(path, snapshot) in self.prefs.safe}
+                             if self.prefs.safe and safe_key(path, snapshot) in self.prefs.safe}
                 if not payload.cancelled or self.current.retry is None:
                     self.retry = replace(self.current, retry=frozenset(payload.failed), limit=None) if payload.failed else None
                 self.prefs.record(payload, clock(self.stop.elapsed())[:-4])

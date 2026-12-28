@@ -1,4 +1,5 @@
 import { matchesFilter, clock, explanation } from "./scanner.js";
+import { rememberSafe } from "./preferences.js";
 import { download } from "./files.js";
 import { openPreview } from "./preview.js";
 const $ = id => document.getElementById(id);
@@ -14,6 +15,7 @@ export function renderResults(results, busy, resultPage, refresh) {
   $("nsfw").textContent = counts.NSFW.length;
   $("reviewCount").textContent = counts.Review.length;
   $("normal").textContent = counts.Normal.length;
+  $("retry").hidden = busy || !counts.Error.length;
   $("errors").textContent = counts.Error.length;
   $("report").disabled = !rows.length;
   $("copy").disabled =
@@ -97,9 +99,10 @@ export function renderResults(results, busy, resultPage, refresh) {
       const safe = document.createElement("button");
       safe.disabled = busy;
       safe.textContent = row.marked_safe ? "Undo safe" : "Mark as safe";
-      safe.title = "Applies to this scan only";
+      safe.title = "Remember for the same path, size and modification time";
       safe.onclick = () => {
         row.marked_safe = !row.marked_safe;
+        rememberSafe(row.safeKey, row.marked_safe);
         results.selected.delete(row);
         const snapshot = rows.slice();
         for (const group of Object.values(counts)) group.length = 0;

@@ -120,6 +120,12 @@
               <option value="cpu">CPU only</option>
             </select>
           </label>
+          <label>CPU threads
+            <select id="threads">
+              <option value="0">Automatic</option>
+              <option>1</option><option>2</option><option>3</option><option>4</option>
+            </select>
+          </label>
           <label id="sampling" hidden>Video sampling
             <select id="videoMode"></select>
           </label>
@@ -137,6 +143,7 @@
           /></label>
           <div class="buttons scan-actions">
             <button id="start" class="primary" disabled>Start scanning</button>
+            <button id="retry" class="secondary" hidden>Retry errors</button>
             <button id="pause" class="secondary" hidden>Pause</button>
             <button id="stop" class="secondary" disabled>Stop</button>
           </div>
@@ -288,7 +295,7 @@
         </section>
       </div>
       <footer>
-        <span>DirtyBytes v1.4 · Falconsai + NudeNet · ONNX Runtime Web</span
+        <span>DirtyBytes v1.5 · Falconsai + NudeNet · ONNX Runtime Web</span
         ><a href="https://github.com/kalinpetrovbg/DirtyBytes#readme"
           >Desktop setup and documentation ↗</a
         >
