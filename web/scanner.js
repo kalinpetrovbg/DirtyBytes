@@ -1,80 +1,23 @@
-export const MODEL_SPECS = [
-  {
-    name: "Falconsai",
-    url: "https://huggingface.co/onnx-community/nsfw_image_detection-ONNX/resolve/1ceb3c7fe1e9f3f2507e6df577437f23a9149fd5/onnx/model.onnx",
-    size: 343401688,
-    hash: "a4316a4fb750169ac4fcabaabee1fcbd982b0ee8c0cc63fe3e944954bb9a7d9c",
-  },
-  {
-    name: "NudeNet",
-    url: "https://raw.githubusercontent.com/notAI-tech/NudeNet/6ccc81c6c305cccfd46d92b414f8a5c0a816574d/nudenet/320n.onnx",
-    size: 12150158,
-    hash: "c15d8273adad2d0a92f014cc69ab2d6c311a06777a55545f2c4eb46f51911f0f",
-  },
-];
-const labels = {
-  2: "BUTTOCKS_EXPOSED",
-  3: "FEMALE_BREAST_EXPOSED",
-  4: "FEMALE_GENITALIA_EXPOSED",
-  6: "ANUS_EXPOSED",
-  14: "MALE_GENITALIA_EXPOSED",
-};
-export const fileType = (file) => {
+import config from "./config.json" with { type: "json" };
+
+export const { models: MODEL_SPECS, intervals, thresholds } = config;
+const { labels, rules, extensions } = config;
+export function fileType(file) {
   const ext = file.name.split(".").pop().toLowerCase();
-  if (
-    [
-      "jpg",
-      "jpeg",
-      "jfif",
-      "png",
-      "webp",
-      "bmp",
-      "tif",
-      "tiff",
-      "gif",
-      "heic",
-      "heif",
-      "avif",
-    ].includes(ext)
-  )
-    return "images";
-  if (
-    [
-      "mp4",
-      "mov",
-      "m4v",
-      "3gp",
-      "3g2",
-      "mkv",
-      "webm",
-      "avi",
-      "mpg",
-      "mpeg",
-      "ts",
-      "m2ts",
-      "mts",
-      "wmv",
-      "flv",
-      "ogv",
-      "vob",
-    ].includes(ext)
-  )
-    return "videos";
+  if (extensions.images.includes(ext)) return "images";
+  if (extensions.videos.includes(ext)) return "videos";
   return "";
-};
-export function classify(scores, { high, review, nude }) {
-  if (scores.falconsai >= review && scores.nudenet >= nude)
-    return ["NSFW", "both_models"];
-  if (
-    scores.falconsai >= review &&
-    scores.falconsai_center >= high &&
-    scores.falconsai_middle >= review
-  )
-    return ["Review", "consistent_falconsai"];
-  if (scores.nudenet >= Math.max(high, nude))
-    return ["Review", "strong_nudenet"];
-  return ["Normal", "insufficient_signal"];
 }
+
+export function classify(scores, options) {
+  for (const rule of rules) {
+    if (Object.entries(rule.minimum).every(([field, keys]) =>
+      keys.every(key => scores[field] >= options[key])))
+      return [rule.category, rule.reason];
+  }
+  throw Error("No matching classification rule.");
+}
+
 export function nudeScore(data, dims, width, height) {
   if (dims.length !== 3 || dims[1] !== 22)
     throw Error("Unexpected NudeNet output shape.");
@@ -115,6 +58,7 @@ export function csv(rows) {
     "nudenet_label",
     "falconsai_center",
     "falconsai_middle",
+    "detected_seconds",
     "reason",
     "error",
   ];
@@ -133,7 +77,7 @@ export function csv(rows) {
   );
 }
 
-export const intervals = { quick: 10, balanced: 3, deep: 1 };
+
 
 export function strongest(best, scores, options, position) {
   const [classification, reason] = classify(scores, options);
@@ -144,7 +88,11 @@ export function strongest(best, scores, options, position) {
         best.scores.falconsai * best.scores.nudenet >= scores.falconsai * scores.nudenet)
       return best;
   }
-  return { scores, classification, reason: reason + "_at_" + position };
+  return {
+    scores, classification, reason: reason + "_at_" + position,
+    detected_seconds: classification !== "Normal" && position.endsWith("s")
+      ? Number(position.slice(0, -1)) : null,
+  };
 }
 
 export function sceneChanged(previous, pixels) {
@@ -153,7 +101,7 @@ export function sceneChanged(previous, pixels) {
   for (let i = 0; i < pixels.length; i++) {
     if (i % 4 !== 3) difference += Math.abs(previous[i] - pixels[i]);
   }
-  return difference >= 35 * pixels.length * 0.75;
+  return difference >= config.sceneDifference * pixels.length * 0.75;
 }
 
 export function resultIndex() {
@@ -169,4 +117,60 @@ export function resultIndex() {
 
 export function cacheKey(file, options, sequence) {
   return JSON.stringify([file.size, file.lastModified, sequence ? options : null]);
+}
+
+export function clock(seconds, precise = false) {
+  const ms = Math.round(seconds * 1000);
+  const whole = Math.floor(ms / 1000);
+  const parts = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];
+  const base = parts.map(n => String(n).padStart(2, "0")).join(":");
+  return precise ? base + "." + String(ms % 1000).padStart(3, "0") : base;
+}
+
+export function explanation(reason) {
+  return rules.find(rule => rule.reason === reason?.split("_at_")[0])?.description || "";
+}
+
+export class ScanTimer {
+  constructor(now = performance.now()) {
+    this.start = now;
+    this.pauseTime = null;
+  }
+  pause(now = performance.now()) {
+    this.pauseTime ??= now;
+  }
+  resume(now = performance.now()) {
+    if (this.pauseTime !== null) this.start += now - this.pauseTime;
+    this.pauseTime = null;
+  }
+  elapsed(now = performance.now()) {
+    return (this.pauseTime ?? now) - this.start;
+  }
+}
+
+
+export async function predictViews(image, crops, falcons, nude, options) {
+  function checked(n) {
+    if (!Number.isFinite(n) || n < 0 || n > 1) throw Error("Invalid model result.");
+    return n;
+  }
+  const f = checked(await falcons(image));
+  let best = { score: 0, label: "" };
+  let fc = null, fm = null;
+  const confirmed = () => f >= options.review && best.score >= options.nude;
+  const views = [image];
+  for (let i = 0; i <= crops.length; i++) {
+    if (i) views.push(crops[i - 1]());
+    const hit = await nude(views[i]);
+    if (checked(hit.score) > best.score) best = hit;
+    if (confirmed()) break;
+  }
+  if (!confirmed() && f >= options.review) {
+    fc = checked(await falcons(views[1]));
+    if (fc >= options.high) fm = checked(await falcons(views[2]));
+  }
+  return {
+    falconsai: f, falconsai_center: fc, falconsai_middle: fm,
+    nudenet: best.score, nudenet_label: best.label,
+  };
 }

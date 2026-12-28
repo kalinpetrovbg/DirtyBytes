@@ -11,35 +11,14 @@ import onnxruntime as ort
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
+from config import CONFIG
+
 MODEL_DIR = Path(__file__).resolve().parent / "models"
-FALCONS_REVISION = "1ceb3c7fe1e9f3f2507e6df577437f23a9149fd5"
-NUDENET_REVISION = "6ccc81c6c305cccfd46d92b414f8a5c0a816574d"
-MODEL_KEY = f"2/{FALCONS_REVISION}/{NUDENET_REVISION}"
+MODEL_KEY = "3/" + hashlib.sha256(repr((CONFIG["models"], CONFIG["labels"])).encode()).hexdigest()
 CPU = "CPUExecutionProvider"
 GPU = "DmlExecutionProvider"
-
-MODELS = {
-    "falconsai.onnx": (
-        f"https://huggingface.co/onnx-community/nsfw_image_detection-ONNX/resolve/{FALCONS_REVISION}/onnx/model.onnx",
-        "a4316a4fb750169ac4fcabaabee1fcbd982b0ee8c0cc63fe3e944954bb9a7d9c",
-        343401688,
-    ),
-    "nudenet-320n.onnx": (
-        f"https://raw.githubusercontent.com/notAI-tech/NudeNet/{NUDENET_REVISION}/nudenet/320n.onnx",
-        "c15d8273adad2d0a92f014cc69ab2d6c311a06777a55545f2c4eb46f51911f0f",
-        12150158,
-    ),
-}
-
-# Class indices in the upstream 320n model. Faces, feet and covered skin
-# are excluded. The detector's highest explicit class score is used.
-EXPLICIT_CLASSES = {
-    2: "BUTTOCKS_EXPOSED",
-    3: "FEMALE_BREAST_EXPOSED",
-    4: "FEMALE_GENITALIA_EXPOSED",
-    6: "ANUS_EXPOSED",
-    14: "MALE_GENITALIA_EXPOSED",
-}
+MODELS = {m["file"]: (m["url"], m["hash"], m["size"]) for m in CONFIG["models"]}
+EXPLICIT_CLASSES = {int(key): name for key, name in CONFIG["labels"].items()}
 
 register_heif_opener(thumbnails=False, depth_images=False)
 
@@ -185,24 +164,35 @@ class Classifier:
         falcons = self.models["falconsai.onnx"]
         logits = falcons.run(None, {falcons.get_inputs()[0].name: falcons_input(image)})[0][0]
         weights = np.exp(logits - np.max(logits))
-        return float(weights[1] / weights.sum())
+        score = float(weights[1] / weights.sum())
+        if not 0 <= score <= 1:
+            raise ValueError("Invalid Falconsai result.")
+        return score
 
     def nude_score(self, image):
         nudenet = self.models["nudenet-320n.onnx"]
         detector_input, width, height = nudenet_input(image)
         detector_output = nudenet.run(None, {nudenet.get_inputs()[0].name: detector_input})[0]
-        return nudenet_score(detector_output, width, height)
+        score, label = nudenet_score(detector_output, width, height)
+        if not 0 <= score <= 1:
+            raise ValueError("Invalid NudeNet result.")
+        return score, label
 
-    def predict(self, image):
-        center, middle = detail_views(image)
+    def predict(self, image, options):
+        # A joint hit is final. A single-model hit still needs all detector views.
         falcons = self.falcons_score(image)
-        falcons_center = falcons_middle = 0.0
-        # An unconfirmed image classifier result needs support from two crops.
-        if falcons >= 0.05:
-            falcons_center = self.falcons_score(center)
-            if falcons_center >= 0.05:
-                falcons_middle = self.falcons_score(middle)
-        nude, label = max((self.nude_score(view) for view in (image, center, middle)), key=lambda score: score[0])
-        if not all(0 <= score <= 1 for score in (falcons, falcons_center, falcons_middle, nude)):
-            raise ValueError("The model returned an invalid result.")
-        return Scores(falcons, nude, label, falcons_center, falcons_middle)
+        nude, label = self.nude_score(image)
+        center_score = middle_score = -1.0  # Unmeasured, exported as an empty cell.
+        if not (falcons >= options.review and nude >= options.nude):
+            center, middle = detail_views(image)
+            for view in (center, middle):
+                candidate, name = self.nude_score(view)
+                if candidate > nude:
+                    nude, label = candidate, name
+                if falcons >= options.review and nude >= options.nude:
+                    break
+            if falcons >= options.review and nude < options.nude:
+                center_score = self.falcons_score(center)
+                if center_score >= options.high:
+                    middle_score = self.falcons_score(middle)
+        return Scores(falcons, nude, label, center_score, middle_score)

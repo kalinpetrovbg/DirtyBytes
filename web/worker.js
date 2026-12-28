@@ -1,5 +1,5 @@
 import * as ort from "./runtime/ort.wasm.min.mjs";
-import { MODEL_SPECS, nudeScore } from "./scanner.js";
+import { MODEL_SPECS, nudeScore, predictViews } from "./scanner.js";
 ort.env.wasm.numThreads = self.crossOriginIsolated
   ? Math.min(4, navigator.hardwareConcurrency || 4)
   : 1;
@@ -114,7 +114,7 @@ async function nude(source) {
   const result = await run(sessions[1], tensor);
   return nudeScore(result.data, result.dims, w, h);
 }
-async function predict(bitmap) {
+async function predict(bitmap, options) {
   const scale = Math.min(1, 768 / Math.max(bitmap.width, bitmap.height));
   const w = Math.max(1, Math.round(bitmap.width * scale)),
     h = Math.max(1, Math.round(bitmap.height * scale));
@@ -124,35 +124,10 @@ async function predict(bitmap) {
   const x = Math.round(w / 8),
     y = Math.round(h / 8),
     top = Math.round(h * 0.15);
-  const center = view(
-    image,
-    x,
-    y,
-    Math.max(1, w - 2 * x),
-    Math.max(1, h - 2 * y),
-  );
-  const middle = view(image, 0, top, w, Math.max(1, h - 2 * top));
-  const f = await falcons(image),
-    fc = f >= 0.05 ? await falcons(center) : 0,
-    fm = fc >= 0.05 ? await falcons(middle) : 0;
-  let best = { score: 0, label: "" };
-  for (const source of [image, center, middle]) {
-    const score = await nude(source);
-    if (score.score > best.score) best = score;
-  }
-  if (
-    ![f, fc, fm, best.score].every(
-      (n) => Number.isFinite(n) && n >= 0 && n <= 1,
-    )
-  )
-    throw Error("Invalid model result.");
-  return {
-    falconsai: f,
-    falconsai_center: fc,
-    falconsai_middle: fm,
-    nudenet: best.score,
-    nudenet_label: best.label,
-  };
+  return predictViews(image, [
+    () => view(image, x, y, Math.max(1, w - 2 * x), Math.max(1, h - 2 * y)),
+    () => view(image, 0, top, w, Math.max(1, h - 2 * top)),
+  ], falcons, nude, options);
 }
 self.onmessage = async ({ data }) => {
   try {
@@ -161,7 +136,7 @@ self.onmessage = async ({ data }) => {
       if (!sessions) await load();
       postMessage({ result: { threads: ort.env.wasm.numThreads } });
     } else if (data.type === "predict")
-      postMessage({ result: await predict(data.bitmap) });
+      postMessage({ result: await predict(data.bitmap, data.options) });
   } catch (error) {
     postMessage({
       error: error.message || String(error),

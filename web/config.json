@@ -1,0 +1,119 @@
+{
+  "models": [
+    {
+      "name": "Falconsai",
+      "file": "falconsai.onnx",
+      "url": "https://huggingface.co/onnx-community/nsfw_image_detection-ONNX/resolve/1ceb3c7fe1e9f3f2507e6df577437f23a9149fd5/onnx/model.onnx",
+      "size": 343401688,
+      "hash": "a4316a4fb750169ac4fcabaabee1fcbd982b0ee8c0cc63fe3e944954bb9a7d9c"
+    },
+    {
+      "name": "NudeNet",
+      "file": "nudenet-320n.onnx",
+      "url": "https://raw.githubusercontent.com/notAI-tech/NudeNet/6ccc81c6c305cccfd46d92b414f8a5c0a816574d/nudenet/320n.onnx",
+      "size": 12150158,
+      "hash": "c15d8273adad2d0a92f014cc69ab2d6c311a06777a55545f2c4eb46f51911f0f"
+    }
+  ],
+  "labels": {
+    "2": "BUTTOCKS_EXPOSED",
+    "3": "FEMALE_BREAST_EXPOSED",
+    "4": "FEMALE_GENITALIA_EXPOSED",
+    "6": "ANUS_EXPOSED",
+    "14": "MALE_GENITALIA_EXPOSED"
+  },
+  "thresholds": {
+    "high": 0.85,
+    "review": 0.5,
+    "nude": 0.6
+  },
+  "intervals": {
+    "quick": 10,
+    "balanced": 3,
+    "deep": 1
+  },
+  "sceneDifference": 35,
+  "extensions": {
+    "images": [
+      "jpg",
+      "jpeg",
+      "jfif",
+      "png",
+      "webp",
+      "bmp",
+      "tif",
+      "tiff",
+      "gif",
+      "heic",
+      "heif",
+      "avif"
+    ],
+    "videos": [
+      "mp4",
+      "mov",
+      "m4v",
+      "3gp",
+      "3g2",
+      "mkv",
+      "webm",
+      "avi",
+      "mpg",
+      "mpeg",
+      "ts",
+      "m2ts",
+      "mts",
+      "wmv",
+      "flv",
+      "ogv",
+      "vob"
+    ]
+  },
+  "rules": [
+    {
+      "category": "NSFW",
+      "reason": "both_models",
+      "description": "Both models confirmed this frame.",
+      "minimum": {
+        "falconsai": [
+          "review"
+        ],
+        "nudenet": [
+          "nude"
+        ]
+      }
+    },
+    {
+      "category": "Review",
+      "reason": "consistent_falconsai",
+      "description": "Falconsai flagged the full image and both crops.",
+      "minimum": {
+        "falconsai": [
+          "review"
+        ],
+        "falconsai_center": [
+          "high"
+        ],
+        "falconsai_middle": [
+          "review"
+        ]
+      }
+    },
+    {
+      "category": "Review",
+      "reason": "strong_nudenet",
+      "description": "Strong NudeNet detection without joint confirmation.",
+      "minimum": {
+        "nudenet": [
+          "high",
+          "nude"
+        ]
+      }
+    },
+    {
+      "category": "Normal",
+      "reason": "insufficient_signal",
+      "description": "Below the selected detection thresholds.",
+      "minimum": {}
+    }
+  ]
+}

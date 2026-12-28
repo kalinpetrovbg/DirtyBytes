@@ -1,8 +1,14 @@
 <img src="web/dirtybytes.svg" alt="DirtyBytes logo" width="120" />
 
-# DirtyBytes — Local image and video scanner
+# DirtyBytes v1.2 — Local image and video scanner
 
 DirtyBytes detects nudity and sexually explicit content in **both images and videos**, using Falconsai and NudeNet. The two AI models run locally on your device. The browser application and the Windows desktop application never need to upload your media for analysis.
+
+## Reviewing a scan
+
+- Use **Pause** and **Resume** between files or frames. Work already in progress may finish first. The timer excludes pauses. Speed is the average number of processed files per active second, including setup and cached results. Remaining time is estimated after the first completed file and can vary with video length.
+- In the browser, choose **Preview** on a flagged row. On Windows, select **Review flagged** after scanning, then choose a file. The preview starts blurred. Use **Reveal** to inspect the file, **Hide** to blur it again, and Escape to close. Previews use local originals. No thumbnails are saved.
+- The displayed reason explains the classification. Video previews open paused at the selected sample. Use the player controls to start playback. Desktop playback is muted. The CSV column `detected_seconds` records the first confirmed NSFW sample or the strongest Review sample when there was no confirmation. The time describes a sample, not the exact start of a scene.
 
 ## Web application
 
@@ -52,12 +58,12 @@ Supported formats are MP4, MOV, M4V, 3GP, 3G2, MKV, WebM, AVI, MPG, MPEG, TS, M2
 - `NSFW\` contains copies when both models agree. `Review\` contains copies with consistent Falconsai scores on the original and cropped views, or a very high NudeNet score alone. Subfolders preserve the archive structure. Different files with the same name receive a suffix such as `(2)`.
 - The CSV records each category, the `reason` for classification, model scores, copy status, and errors. `Normal` indicates insufficient evidence to flag a file at the chosen thresholds. Examine both false positives and missed detections when tuning thresholds.
 - Stop finishes the current image and writes a partial report to `_scanner\results-partial.csv`. Reconnect the drive if it was removed and select the same source and output folders. When Windows identifies the same volume, changing the drive letter preserves access to the existing scores.
-- Changing thresholds recalculates still image categories from saved scores and rescans GIFs. The first scan after an analysis update generates scores for the new version. Existing copies remain on disk. Choose a new output folder to create a separate set of copies under the updated rules.
+- Changing thresholds reuses complete still image scores and rescans files with partial scores, GIFs and videos. The first scan after an analysis update generates scores for the new version. Existing copies remain on disk. Choose a new output folder to create a separate set of copies under the updated rules.
 - Supported formats include JPEG, PNG, WebP, BMP, TIFF, GIF, HEIC/HEIF and AVIF. GIFs are checked frame by frame until confirmed. Other animated and multipage formats use the default frame. When a file is flagged, the entire original file is copied. Unreadable images are recorded in the report. Symbolic links and Windows reparse points, including cloud placeholders, are skipped.
 
 ### Thresholds and device selection
 
-The default high threshold is 0.85, the Falconsai review threshold is 0.50, and the NudeNet threshold is 0.60. For `NSFW`, the original frame must exceed the Falconsai review threshold and at least one view must exceed the NudeNet threshold. NudeNet examines the whole image and two closer views for selected classes of exposed nudity. The high threshold is used when a single model signals `Review`. The model scores measure different things.
+The default high threshold is 0.85, the Falconsai review threshold is 0.50, and the NudeNet threshold is 0.60. For `NSFW`, the original frame must reach the Falconsai review threshold and at least one view must reach the NudeNet threshold. NudeNet examines the whole image and up to two closer views for selected classes of exposed nudity. The high threshold is used when a single model signals `Review`. The model scores measure different things.
 
 Automatic device selection uses DirectML if a compatible graphics card is available and CPU otherwise. CPU and GPU (DirectML) may also be selected explicitly. Performance depends on your device, image sizes, and disk speed.
 
@@ -83,6 +89,14 @@ py -m http.server 8000 --directory web/dist
 ```
 
 Open `http://localhost:8000`. GitHub Actions builds and publishes the same static files to GitHub Pages when changes are pushed to `main`.
+
+## Shared settings and inference
+
+Both clients read [web/config.json](web/config.json) for model URLs, sizes, hashes, class labels, extensions, thresholds, sampling intervals and ordered classification rules. Keep this file with the Windows application. Web modules separate file access, media decoding, results and preview from scan controls.
+
+The scanner first evaluates both models on the full frame. It stops on joint confirmation and skips Falconsai crops that cannot affect the decision. Empty crop scores mean the model was not run on that view. With early confirmation the reported NudeNet score is the first confirming score, which may be lower than the maximum over every possible crop.
+
+[Shared test cases](classification_cases.json) compare optimized decisions with full evaluation on both platforms. Run `python -m unittest -v test_scanner` on Windows and `npm test --prefix web` for JavaScript. After building, `python web/browser_test.py` exercises the browser UI with synthetic files, Playwright Chromium, Pillow and FFmpeg. These tests use deterministic scores and do not measure real model accuracy.
 
 ## Models and runtimes
 

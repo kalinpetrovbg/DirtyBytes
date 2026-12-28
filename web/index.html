@@ -96,33 +96,25 @@
                   type="number"
                   min=".01"
                   max="1"
-                  step=".01"
-                  value="0.85" /></label
+                  step=".01" /></label
               ><label
                 >Review<input
                   id="review"
                   type="number"
                   min=".01"
                   max=".99"
-                  step=".01"
-                  value="0.50" /></label
+                  step=".01" /></label
               ><label
                 >NudeNet<input
                   id="nude"
                   type="number"
                   min=".25"
                   max="1"
-                  step=".01"
-                  value="0.60"
-              /></label>
+                  step=".01" /></label>
             </div>
           </fieldset>
           <label id="sampling" hidden>Video sampling
-            <select id="videoMode">
-              <option value="quick">Quick · 10 s</option>
-              <option value="balanced" selected>Balanced · 3 s + scene changes</option>
-              <option value="deep">Deep · 1 s + scene changes</option>
-            </select>
+            <select id="videoMode"></select>
           </label>
           <label class="limit"
             >File limit (optional)<input
@@ -134,6 +126,7 @@
           /></label>
           <div class="buttons scan-actions">
             <button id="start" class="primary" disabled>Start scanning</button>
+            <button id="pause" class="secondary" hidden>Pause</button>
             <button id="stop" class="secondary" disabled>Stop</button>
           </div>
           <div class="model-note">
@@ -161,6 +154,7 @@
               max="1"
               aria-label="Scan progress"
             ></progress>
+            <div class="metrics"><span id="rate">— files/s</span><span id="eta">Remaining —</span></div>
             <p id="status" role="status">Preparing local scanner…</p>
           </div>
           <div
@@ -242,7 +236,7 @@
               <thead>
                 <tr>
                   <th>File</th>
-                  <th>Result</th>
+                  <th>Result / detected at</th>
                   <th>Falconsai</th>
                   <th>NudeNet</th>
                   <th>Action</th>
@@ -274,12 +268,21 @@
         </section>
       </div>
       <footer>
-        <span>Falconsai + NudeNet · ONNX Runtime Web</span
+        <span>DirtyBytes v1.2 · Falconsai + NudeNet · ONNX Runtime Web</span
         ><a href="https://github.com/kalinpetrovbg/DirtyBytes#readme"
           >Desktop setup and documentation ↗</a
         >
       </footer>
     </main>
+    <dialog id="preview" aria-labelledby="previewName">
+      <div class="sectionhead">
+        <h2 id="previewName"></h2>
+        <button id="closePreview" autofocus>Close</button>
+      </div>
+      <p class="hint" id="previewInfo"></p>
+      <div id="stage" class="covered"></div>
+      <button id="reveal" class="primary">Reveal</button>
+    </dialog>
     <script type="module" src="bootstrap.js"></script>
   </body>
 </html>

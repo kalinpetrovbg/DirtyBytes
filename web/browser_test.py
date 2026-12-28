@@ -2,6 +2,7 @@
 import functools
 import http.server
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -33,7 +34,9 @@ def run(browser, url, folder):
             const bright = ctx.getImageData(0,0,1,1).data[0] > 200;
             const result = {falconsai: bright ? 0.6 : 0.1, nudenet: 0.1,
                             falconsai_center: 0.9, falconsai_middle: 0.7};
-            this.onmessage({data: {result}});
+            if (window.hold) {
+              window.release = () => { window.hold = false; this.onmessage({data: {result}}); };
+            } else this.onmessage({data: {result}});
           }
         };
     """)
@@ -46,8 +49,15 @@ def run(browser, url, folder):
     page.locator("#stop").click()
     expect(page.locator("#state")).to_have_text("Stopped")
     assert page.evaluate("terminations") == 1
+    page.evaluate("window.hold = true")
     for attempt in range(2):
         page.locator("#start").click()
+        if not attempt:
+            page.wait_for_function("typeof window.release === 'function'")
+            page.locator("#pause").click()
+            page.evaluate("window.release()")
+            expect(page.locator("#state")).to_have_text("Paused")
+            page.locator("#pause").click()
         expect(page.locator("#state")).to_have_text("Complete")
         expect(page.locator("#reviewCount")).to_have_text("2")
         if not attempt:
@@ -55,6 +65,25 @@ def run(browser, url, folder):
             assert calls >= 5
         else:
             assert page.evaluate("predictions") == calls
+    video_row = page.locator("#rows tr").filter(has_text="test.webm")
+    # Chromium can seek to the preceding frame at a timestamp boundary.
+    match = re.search(r"00:00:(\d+\.\d+)", video_row.inner_text())
+    assert match and 1 <= float(match[1]) <= 1.75
+    video_row.get_by_text("Preview").click()
+    expect(page.locator("#reveal")).to_be_enabled()
+    assert abs(page.locator("#stage video").evaluate("v => v.currentTime") - float(match[1])) < .01
+    expect(page.locator("#stage")).to_have_class("covered")
+    page.locator("#reveal").click()
+    assert page.locator("#stage video").evaluate("""v => {
+        const ctx = new OffscreenCanvas(1,1).getContext("2d");
+        ctx.drawImage(v, 0, 0, 1, 1);
+        return v.controls && ctx.getImageData(0,0,1,1).data[0] > 200;
+    }""")
+    page.locator("#closePreview").click()
+    page.locator("#rows tr").filter(has_text="test.gif").get_by_text("Preview").click()
+    expect(page.locator("#stage img")).to_be_visible()
+    expect(page.locator("#stage")).to_have_class("covered")
+    page.keyboard.press("Escape")
     page.select_option("#videoMode", "quick")
     page.locator("#start").click()
     expect(page.locator("#state")).to_have_text("Complete")

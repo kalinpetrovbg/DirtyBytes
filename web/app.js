@@ -1,18 +1,30 @@
-import { classify, fileType, csv, strongest, intervals, sceneChanged, resultIndex, cacheKey } from "./scanner.js";
+import { thresholds, intervals, clock, ScanTimer, classify, fileType, csv, resultIndex, cacheKey } from "./scanner.js";
+import { scanVideo, scanGif } from "./media.js";
+import { renderResults, resultCards, rowFor } from "./results.js";
+import { collectFolder, download, copyFile } from "./files.js";
 const $ = (id) => document.getElementById(id);
 let files = [],
   folderName = "",
   results = resultIndex(),
   rows = results.groups.All,
-  cancelLoad,
+  cancelLoad, timer, resumeScan,
   worker,
   busy = false,
   stopped = false,
   modelReady = false,
   resultPage = 0,
   scoresCache = new WeakMap();
-const resultPageSize = 500;
-const resultCards = [...document.querySelectorAll(".stats [data-filter]")];
+for (const [key, value] of Object.entries(thresholds)) $(key).value = value.toFixed(2);
+for (const [key, seconds] of Object.entries(intervals)) {
+  const title = key[0].toUpperCase() + key.slice(1);
+  const extra = key === "quick" ? "" : " + scene changes";
+  $("videoMode").add(new Option(title + " · " + seconds + " s" + extra, key));
+}
+$("videoMode").value = "balanced";
+
+function render() {
+  resultPage = renderResults(results, busy, resultPage);
+}
 const mode = () => document.querySelector("[name=mode]:checked").value;
 function selected() {
   const type = mode();
@@ -21,17 +33,9 @@ function selected() {
 const status = (text) => ($("status").textContent = text);
 const state = (text) => ($("state").textContent = text);
 function showElapsed(milliseconds) {
-  const seconds = Math.floor(milliseconds / 1000);
-  const parts = [
-    Math.floor(seconds / 3600),
-    Math.floor(seconds / 60) % 60,
-    seconds % 60,
-  ];
   const time = $("scanTime");
-  time.textContent = parts
-    .map((part) => String(part).padStart(2, "0"))
-    .join(":");
-  time.dateTime = `PT${seconds}S`;
+  time.textContent = clock(milliseconds / 1000);
+  time.dateTime = "PT" + Math.floor(milliseconds / 1000) + "S";
 }
 function updateSelection() {
   $("sampling").hidden = mode() === "images";
@@ -52,6 +56,8 @@ function pick(name, entries) {
   resultPage = 0;
   $("progress").value = 0;
   showElapsed(0);
+  $("rate").textContent = "— files/s";
+  $("eta").textContent = "Remaining —";
   state("Ready");
   render();
   updateSelection();
@@ -60,26 +66,6 @@ function pick(name, entries) {
       ? "Ready to scan."
       : "No supported media files found in this folder.",
   );
-}
-async function collectFolder(directory) {
-  const entries = [];
-  const pending = [{ directory, path: directory.name }];
-  while (pending.length) {
-    const current = pending.pop();
-    for await (const handle of current.directory.values()) {
-      const path = `${current.path}/${handle.name}`;
-      if (handle.kind === "directory") {
-        pending.push({ directory: handle, path });
-      } else if (fileType(handle)) {
-        entries.push({
-          name: handle.name,
-          path,
-          getFile: () => handle.getFile(),
-        });
-      }
-    }
-  }
-  return entries.sort((a, b) => a.path.localeCompare(b.path));
 }
 $("chooseFolder").onclick = async () => {
   if (busy) return;
@@ -145,7 +131,7 @@ function setBusy(value) {
   updateSelection();
   render();
 }
-function call(type, bitmap, singleThread = false) {
+function call(type, bitmap, singleThread = false, options) {
   return new Promise((resolve, reject) => {
     try {
       if (!worker)
@@ -179,7 +165,7 @@ function call(type, bitmap, singleThread = false) {
       error.retrySingleThread = true;
       reject(error);
     };
-    if (bitmap) worker.postMessage({ type, bitmap }, [bitmap]);
+    if (bitmap) worker.postMessage({ type, bitmap, options }, [bitmap]);
     else worker.postMessage({ type, singleThread });
   });
 }
@@ -204,80 +190,6 @@ async function prepareModels() {
   $("engineInfo").textContent =
     `Local AI · ${threads} CPU ${threads === 1 ? "thread" : "threads"}`;
   modelReady = true;
-}
-function download(blob, name) {
-  const url = URL.createObjectURL(blob),
-    a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-}
-const percentage = (value) =>
-  Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : "—";
-function render() {
-  const counts = results.groups;
-  $("processed").textContent = rows.length;
-  $("nsfw").textContent = counts.NSFW.length;
-  $("reviewCount").textContent = counts.Review.length;
-  $("normal").textContent = counts.Normal.length;
-  $("errors").textContent = counts.Error.length;
-  $("report").disabled = !rows.length;
-  $("copy").disabled =
-    busy || (!counts.NSFW.length && !counts.Review.length) || !window.showDirectoryPicker;
-  const filter = $("filter").value;
-  for (const card of resultCards) {
-    card.setAttribute("aria-pressed", String(card.dataset.filter === filter));
-  }
-  const visible = results.groups[filter];
-  const oldestPage = Math.max(
-    0,
-    Math.ceil(visible.length / resultPageSize) - 1,
-  );
-  resultPage = Math.min(resultPage, oldestPage);
-  const end = visible.length - resultPage * resultPageSize;
-  const start = Math.max(0, end - resultPageSize);
-  $("resultPagination").hidden = oldestPage === 0;
-  $("resultRange").textContent = visible.length
-    ? `Showing ${start + 1}–${end} of ${visible.length} results`
-    : "No matching results";
-  $("olderResults").disabled = resultPage === oldestPage;
-  $("newerResults").disabled = resultPage === 0;
-  const tbody = $("rows");
-  tbody.replaceChildren();
-  if (!visible.length) {
-    const tr = tbody.insertRow();
-    const td = tr.insertCell();
-    td.colSpan = 5;
-    td.className = "empty";
-    if (filter === "All") {
-      td.textContent = "Results will appear here after scanning.";
-    } else if (filter === "Error") {
-      td.textContent = "No scanning errors.";
-    } else {
-      td.textContent = `No ${filter} results.`;
-    }
-  }
-  for (const row of visible.slice(start, end)) {
-    const tr = tbody.insertRow();
-    const name = tr.insertCell();
-    name.textContent = row.relative_path;
-    name.title = row.error || row.relative_path;
-    const result = tr.insertCell();
-    result.className = row.classification;
-    result.textContent = row.classification;
-    result.title = row.error || row.reason || "";
-    tr.insertCell().textContent = percentage(row.falconsai_nsfw);
-    tr.insertCell().textContent = percentage(row.nudenet_score);
-    const action = tr.insertCell();
-    if (["NSFW", "Review"].includes(row.classification)) {
-      const button = document.createElement("button");
-      button.textContent = "Download";
-      button.className = "secondary";
-      button.onclick = () => download(row.file, row.file.name);
-      action.append(button);
-    } else action.textContent = "—";
-  }
 }
 function showResults(filter) {
   $("filter").value = filter;
@@ -304,122 +216,34 @@ $("report").onclick = () =>
     new Blob([csv(rows)], { type: "text/csv;charset=utf-8" }),
     "dirtybytes-results.csv",
   );
+let pauseGate;
+const waitForResume = () => pauseGate;
+$("pause").onclick = () => {
+  if (resumeScan) {
+    resumeScan();
+    state("Scanning");
+    return;
+  }
+  timer.pause();
+  pauseGate = new Promise(resolve => {
+    resumeScan = () => {
+      timer.resume();
+      resumeScan = null;
+      $("pause").textContent = "Pause";
+      resolve();
+    };
+  });
+  $("pause").textContent = "Resume";
+  state("Paused");
+};
 $("stop").onclick = () => {
   stopped = true;
+  resumeScan?.();
+  $("pause").disabled = true;
   cancelLoad?.();
   $("stop").disabled = true;
   status("Stopping after the current inference…");
 };
-function waitVideo(video, event, action) {
-  return new Promise((resolve, reject) => {
-    const timeout = setTimeout(
-      () => finish(Error("Video decoding timed out.")),
-      30000,
-    );
-    const done = () => finish(),
-      fail = () => finish(Error("The browser cannot decode this video."));
-    function finish(error) {
-      clearTimeout(timeout);
-      video.removeEventListener(event, done);
-      video.removeEventListener("error", fail);
-      error ? reject(error) : resolve();
-    }
-    video.addEventListener(event, done, { once: true });
-    video.addEventListener("error", fail, { once: true });
-    try {
-      action();
-    } catch (e) {
-      finish(e);
-    }
-  });
-}
-async function scanVideo(file, options) {
-  const video = document.createElement("video");
-  video.preload = "auto";
-  video.muted = true;
-  video.playsInline = true;
-  const url = URL.createObjectURL(file);
-  try {
-    await waitVideo(video, "loadeddata", () => {
-      video.src = url;
-    });
-    if (!Number.isFinite(video.duration) || !video.videoWidth)
-      throw Error("Video duration or dimensions are unavailable.");
-    const last = Math.max(0, video.duration - 0.04);
-    let best = null;
-    const interval = intervals[options.sampling];
-    const step = options.sampling === "quick" ? interval : 0.25;
-    const context = new OffscreenCanvas(32, 18).getContext("2d", { willReadFrequently: true });
-    let previous;
-    for (let time = 0; ; time = Math.min(time + step, last)) {
-      if (stopped) return null;
-      if (Math.abs(video.currentTime - time) > 0.001)
-        await waitVideo(video, "seeked", () => {
-          video.currentTime = time;
-        });
-      if (stopped) return null;
-      if (options.sampling !== "quick") {
-        context.drawImage(video, 0, 0, 32, 18);
-        const pixels = context.getImageData(0, 0, 32, 18).data;
-        const changed = sceneChanged(previous, pixels);
-        previous = pixels;
-        if (!changed && time < last && time % interval !== 0) continue;
-      }
-      status(
-        `${file.name} · ${Math.round(time)}s / ${Math.round(video.duration)}s`,
-      );
-      const scores = await call("predict", await createImageBitmap(video));
-      best = strongest(best, scores, options, time.toFixed(2) + "s");
-      if (best.classification === "NSFW" || time >= last) break;
-    }
-    return stopped ? null : best;
-  } finally {
-    video.removeAttribute("src");
-    video.load();
-    URL.revokeObjectURL(url);
-  }
-}
-async function scanGif(file, options) {
-  if (!globalThis.ImageDecoder || !(await ImageDecoder.isTypeSupported("image/gif")))
-    throw Error("GIF frame decoding unavailable. Use the desktop scanner.");
-  const decoder = new ImageDecoder({ type: "image/gif", data: file.stream() });
-  try {
-    await decoder.completed;
-    await decoder.tracks.ready;
-    const count = decoder.tracks.selectedTrack?.frameCount;
-    if (!count) throw Error("No readable GIF frames.");
-    let best = null;
-    for (let i = 0; i < count; i++) {
-      if (stopped) return null;
-      const { image } = await decoder.decode({ frameIndex: i });
-      try {
-        const scores = await call("predict", await createImageBitmap(image));
-        best = strongest(best, scores, options, "frame_" + (i + 1));
-      } finally {
-        image.close();
-      }
-      if (best.classification === "NSFW") break;
-    }
-    return stopped ? null : best;
-  } finally {
-    decoder.close();
-  }
-}
-
-function rowFor(file, path, media, scores, classification, reason) {
-  return {
-    file,
-    relative_path: path,
-    media,
-    classification,
-    reason,
-    falconsai_nsfw: scores.falconsai,
-    nudenet_score: scores.nudenet,
-    nudenet_label: scores.nudenet_label,
-    falconsai_center: scores.falconsai_center,
-    falconsai_middle: scores.falconsai_middle,
-  };
-}
 $("start").onclick = async () => {
   const options = {
     sampling: $("videoMode").value,
@@ -455,8 +279,15 @@ $("start").onclick = async () => {
   stopped = false;
   $("progress").max = queue.length;
   $("progress").value = 0;
-  const scanStartedAt = performance.now();
-  const updateElapsed = () => showElapsed(performance.now() - scanStartedAt);
+  timer = new ScanTimer();
+  const updateElapsed = () => {
+    const elapsed = timer.elapsed();
+    showElapsed(elapsed);
+    const rate = rows.length / Math.max(elapsed / 1000, 0.001);
+    $("rate").textContent = rate ? rate.toFixed(2) + " files/s" : "— files/s";
+    const eta = rate && !stopped ? clock(Math.ceil((queue.length - rows.length) / rate)) : "—";
+    $("eta").textContent = "Remaining " + eta;
+  };
   updateElapsed();
   const elapsedTimer = setInterval(updateElapsed, 500);
   setBusy(true);
@@ -470,8 +301,18 @@ $("start").onclick = async () => {
         cancelLoad = null;
       }
     }
+    $("start").hidden = true;
+    $("pause").hidden = false;
+    $("pause").disabled = false;
+    const controls = {
+      checkpoint: () => resumeScan ? waitForResume() : undefined,
+      predict: bitmap => call("predict", bitmap, false, options),
+      stopped: () => stopped,
+      status,
+    };
     let lastRender = 0;
     for (const entry of queue) {
+      if (resumeScan) await waitForResume();
       if (stopped) break;
       const media = fileType(entry);
       status(`Scanning ${entry.path}…`);
@@ -479,20 +320,24 @@ $("start").onclick = async () => {
         const file = await entry.getFile();
         const gif = /\.gif$/i.test(file.name);
         const sequence = media === "videos" || gif;
-        const key = cacheKey(file, options, sequence);
         const cached = scoresCache.get(entry);
+        const key = cacheKey(file, options, sequence || cached?.partial);
         let result = cached?.key === key ? cached.result : null;
         if (!result) {
-          if (media === "videos") result = await scanVideo(file, options);
-          else if (gif) result = await scanGif(file, options);
-          else result = { scores: await call("predict", await createImageBitmap(file)) };
+          if (media === "videos") result = await scanVideo(file, options, controls);
+          else if (gif) result = await scanGif(file, options, controls);
+          else result = { scores: await controls.predict(await createImageBitmap(file)) };
           if (!result || stopped) break;
-          scoresCache.set(entry, { key, result });
+          const partial = result.scores.falconsai_middle == null;
+          scoresCache.set(entry, { key: cacheKey(file, options, sequence || partial), result, partial });
         }
         const [classification, reason] = sequence
           ? [result.classification, result.reason]
           : classify(result.scores, options);
-        results.add(rowFor(file, entry.path, media, result.scores, classification, reason));
+        results.add({
+          ...rowFor(file, entry.path, media, result.scores, classification, reason),
+          detected_seconds: result.detected_seconds,
+        });
       } catch (error) {
         results.add({
           relative_path: entry.path,
@@ -502,6 +347,7 @@ $("start").onclick = async () => {
         });
         if (!modelReady) throw error;
       }
+      if (resumeScan) await waitForResume();
       $("progress").value = rows.length;
       if (performance.now() - lastRender >= 250) {
         render();
@@ -517,6 +363,9 @@ $("start").onclick = async () => {
     state(stopped ? "Stopped" : "Error");
     status(stopped ? "Stopped." : error.message || String(error));
   } finally {
+    resumeScan?.();
+    $("start").hidden = false;
+    $("pause").hidden = true;
     clearInterval(elapsedTimer);
     updateElapsed();
     setBusy(false);
@@ -544,36 +393,7 @@ $("copy").onclick = async () => {
       ["NSFW", "Review"].includes(r.classification),
     )) {
       try {
-        let folder = await output.getDirectoryHandle(row.classification, {
-          create: true,
-        });
-        const parts = row.relative_path.split("/");
-        const name = parts.pop();
-        for (const part of parts)
-          folder = await folder.getDirectoryHandle(part, { create: true });
-        let target = name,
-          suffix = 1;
-        const dot = name.lastIndexOf(".");
-        const stem = dot > 0 ? name.slice(0, dot) : name,
-          extension = dot > 0 ? name.slice(dot) : "";
-        while (true) {
-          try {
-            await folder.getFileHandle(target);
-            target = `${stem} (${++suffix})${extension}`;
-          } catch (e) {
-            if (e.name === "NotFoundError") break;
-            throw e;
-          }
-        }
-        const handle = await folder.getFileHandle(target, { create: true });
-        const writer = await handle.createWritable();
-        try {
-          await writer.write(row.file);
-          await writer.close();
-        } catch (e) {
-          await writer.abort();
-          throw e;
-        }
+        await copyFile(output, row);
         copied++;
       } catch (error) {
         errors++;

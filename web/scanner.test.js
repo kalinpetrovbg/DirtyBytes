@@ -50,3 +50,55 @@ test("large result sets retain category order and counts", () => {
 test("video intervals in seconds", () => {
   assert.deepEqual(intervals, { quick: 10, balanced: 3, deep: 1 });
 });
+
+import cases from "../classification_cases.json" with { type: "json" };
+import { classify, predictViews, clock, ScanTimer } from "./scanner.js";
+
+test("shared cases match all six inferences with the expected call counts", async () => {
+  for (const { f, n, options: overrides, expected, calls } of cases) {
+    const settings = { ...options, ...overrides };
+    let count = 0;
+    const scores = await predictViews(0, [() => 1, () => 2],
+      i => { count++; return f[i]; },
+      i => { count++; return { score: n[i], label: "" }; }, settings);
+    const full = { falconsai: f[0], falconsai_center: f[1], falconsai_middle: f[2], nudenet: Math.max(...n) };
+    assert.deepEqual(classify(full, settings), expected);
+    assert.deepEqual(classify(scores, settings), expected);
+    assert.equal(count, calls);
+  }
+});
+
+test("zero and fractional seconds survive classification and CSV export", () => {
+  assert.equal(strongest(null, review, options, "0.00s").detected_seconds, 0);
+  const hit = strongest(null, review, options, "2.25s");
+  assert.match(csv([hit]), /"2.25"/);
+  assert.equal(clock(hit.detected_seconds, true), "00:00:02.250");
+});
+
+test("pause time does not affect rate or remaining time", () => {
+  const timer = new ScanTimer(100);
+  timer.pause(600);
+  assert.equal(timer.elapsed(5000), 500);
+  timer.resume(6000);
+  assert.equal(timer.elapsed(6500), 1000);
+});
+
+test("optimized decisions match all 46,656 combinations of six boundary scores", async () => {
+  const values = [0.1, 0.49, 0.5, 0.6, 0.85, 1];
+  const count = values.length ** 6;
+  let calls = 0;
+  for (let k = 0; k < count; k++) {
+    const scores = Array.from({ length: 6 }, (_, i) =>
+      values[Math.floor(k / values.length ** i) % values.length]);
+    const optimized = await predictViews(0, [() => 1, () => 2],
+      i => { calls++; return scores[i]; },
+      i => { calls++; return { score: scores[i + 3] }; }, options);
+    const full = {
+      falconsai: scores[0], falconsai_center: scores[1], falconsai_middle: scores[2],
+      nudenet: Math.max(...scores.slice(3)),
+    };
+    assert.deepEqual(classify(optimized, options), classify(full, options));
+  }
+  assert.ok(calls < count * 6);
+  console.log(`Simulated model calls: ${calls} of ${count * 6}`);
+});

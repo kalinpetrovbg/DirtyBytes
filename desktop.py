@@ -6,12 +6,47 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from config import THRESHOLDS
+from review import Review, clock
 from scanner_engine import ScanOptions, run_scan
 from video_runtime import VIDEO_INTERVALS
 
 DEVICES = {"Automatic": "auto", "CPU": "cpu", "GPU (DirectML)": "gpu"}
 MODES = {f"{name.title()} · {seconds} s": name for name, seconds in VIDEO_INTERVALS.items()}
 MEDIA = {"Images": "photos", "Videos": "videos"}
+
+
+class ScanControl:
+    """The worker waits at file and frame boundaries. Stop always releases it."""
+
+    def __init__(self):
+        self.stopped = threading.Event()
+        self.running = threading.Event()
+        self.running.set()
+        self.start = time.monotonic()
+        self.paused_at = None
+
+    def is_set(self):
+        self.running.wait()
+        return self.stopped.is_set()
+
+    def pause(self):
+        self.paused_at = time.monotonic()
+        self.running.clear()
+
+    def resume(self):
+        if self.paused_at is not None:
+            self.start += time.monotonic() - self.paused_at
+            self.paused_at = None
+        self.running.set()
+
+    def set(self):
+        self.stopped.set()
+        self.resume()
+
+    def elapsed(self):
+        end = self.paused_at if self.paused_at is not None else time.monotonic()
+        return end - self.start
 
 
 class Desktop:
@@ -24,17 +59,17 @@ class Desktop:
         self.source = tk.StringVar()
         self.output = tk.StringVar()
         self.media = tk.StringVar(value="Images")
-        self.video_mode = tk.StringVar(value="Balanced · 3 s")
+        self.video_mode = tk.StringVar(value=next(k for k, v in MODES.items() if v == "balanced"))
         self.device = tk.StringVar(value="Automatic")
         self.limit = tk.StringVar()
-        self.high = tk.StringVar(value="0,85")
-        self.review = tk.StringVar(value="0,50")
-        self.nude = tk.StringVar(value="0,60")
+        self.high = tk.StringVar(value=f"{THRESHOLDS['high']:.2f}")
+        self.review = tk.StringVar(value=f"{THRESHOLDS['review']:.2f}")
+        self.nude = tk.StringVar(value=f"{THRESHOLDS['nude']:.2f}")
         self.report_only = tk.BooleanVar(value=True)
         self.status = tk.StringVar(value="Choose a source and output folder.")
         self.inputs = []
 
-        window.title("Local image and video scanner")
+        window.title("DirtyBytes v1.2 · Local image and video scanner")
         window.minsize(680, 480)
         window.columnconfigure(0, weight=1)
         window.protocol("WM_DELETE_WINDOW", self.close)
@@ -89,14 +124,22 @@ class Desktop:
         self.progress = ttk.Progressbar(main, mode="determinate")
         self.progress.grid(sticky="ew", pady=(4, 6))
         ttk.Label(main, textvariable=self.status, wraplength=630, justify="left").grid(sticky="w", pady=(0, 12))
+        self.metrics = ttk.Label(main, text="— files/s   •   Remaining —")
+        self.metrics.grid(sticky="w", pady=(0, 8))
         actions = ttk.Frame(main)
         actions.grid(sticky="w")
         self.start_button = ttk.Button(actions, text="Scan / Resume", command=self.start)
         self.start_button.pack(side="left")
+        self.pause_button = ttk.Button(actions, text="Pause", command=self.pause, state="disabled")
+        self.pause_button.pack(side="left", padx=(8, 0))
         self.stop_button = ttk.Button(actions, text="Stop", command=self.cancel, state="disabled")
         self.stop_button.pack(side="left", padx=8)
         self.output_button = ttk.Button(actions, text="Open results", command=self.open_results, state="disabled")
         self.output_button.pack(side="left")
+        self.flagged = []
+        self.review_button = ttk.Button(actions, text="Review flagged", state="disabled",
+                                        command=lambda: Review(window, self.flagged))
+        self.review_button.pack(side="left", padx=8)
         window.after(100, self.poll)
 
     def on_media_changed(self, _):
@@ -147,8 +190,10 @@ class Desktop:
         except ValueError as error:
             messagebox.showerror("Check settings", str(error), parent=self.window)
             return
-        self.stop = threading.Event()
-        self.started = time.monotonic()
+        self.stop = ScanControl()
+        self.flagged = []
+        self.result_directory = None
+        self.metrics.configure(text="— files/s   •   Remaining —")
         self.progress.configure(value=0, maximum=1)
         self.status.set("Preparing…")
         self.set_busy(True)
@@ -157,21 +202,33 @@ class Desktop:
     def set_busy(self, busy):
         for item in self.inputs:
             item.state(["disabled" if busy else "!disabled"])
+        self.pause_button.configure(text="Pause", state="normal" if busy else "disabled")
+        self.review_button.configure(state="normal" if self.flagged and not busy else "disabled")
         self.start_button.state(["disabled" if busy else "!disabled"])
         self.stop_button.state(["!disabled" if busy else "disabled"])
         self.output_button.state(["!disabled" if self.result_directory and not busy else "disabled"])
 
     def worker(self, options):
         try:
-            summary = run_scan(options, self.stop, lambda *status: self.events.put(("progress", status)))
+            summary = run_scan(options, self.stop, lambda *status: self.events.put(("progress", status)),
+                               on_flag=lambda *item: self.flagged.append(item))
         except Exception as error:
             self.events.put(("error", str(error)))
         else:
             self.events.put(("finished", summary))
 
+    def pause(self):
+        if self.stop.paused_at is None:
+            self.stop.pause()
+            self.pause_button.configure(text="Resume")
+        else:
+            self.stop.resume()
+            self.pause_button.configure(text="Pause")
+
     def cancel(self):
         if self.stop is not None:
             self.stop.set()
+            self.pause_button.configure(state="disabled")
             self.stop_button.state(["disabled"])
             self.status.set("Stopping after the current frame…" if self.media.get() == "Videos"
                             else "Stopping after the current image…")
@@ -191,18 +248,17 @@ class Desktop:
         while not self.events.empty():
             event, payload = self.events.get_nowait()
             if event == "progress":
-                if self.stop is not None and self.stop.is_set():
+                if self.stop is not None and self.stop.stopped.is_set():
                     continue
                 message, done, total = payload
                 self.progress.configure(value=done, maximum=max(1, total))
                 if total:
-                    seconds = time.monotonic() - self.started
-                    rate = done / max(seconds, 0.1)
-                    speed = f"  •  {rate:.1f} images/sec." if done and self.media.get() == "Images" else ""
-                    self.status.set(f"{done:,} / {total:,}  •  {message}{speed}")
+                    self.status.set(f"{done:,} / {total:,}  •  {message}")
                 else:
                     self.status.set(message)
                 continue
+            if event == "finished":
+                self.update_metrics(payload.processed, payload.found)
             self.stop = None
             if self.closing:
                 self.window.destroy()
@@ -214,7 +270,16 @@ class Desktop:
                 self.result_directory = payload.output
                 self.status.set(summary_text(payload))
             self.set_busy(False)
+        if self.stop:
+            self.update_metrics(int(self.progress["value"]), int(self.progress["maximum"]))
         self.window.after(100, self.poll)
+
+    def update_metrics(self, done, total):
+        elapsed = self.stop.elapsed()
+        rate = done / max(elapsed, 0.001)
+        eta = clock(round((total - done) / rate))[:-4] if rate and not self.stop.stopped.is_set() else "—"
+        paused = "Paused   •   " if self.stop.paused_at is not None else ""
+        self.metrics.configure(text=f"{paused}Elapsed {clock(elapsed)[:-4]}   •   {rate:.2f} files/s   •   Remaining {eta}")
 
 
 def summary_text(summary):

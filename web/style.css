@@ -976,3 +976,42 @@ a:focus-visible {
   width: 100%;
   min-width: 0;
 }
+
+.metrics {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  color: #414f7a;
+  font: 600 12px/1.5 system-ui;
+  font-variant-numeric: tabular-nums;
+}
+td small {
+  display: block;
+  margin-top: 4px;
+  color: #58667d;
+  font: 400 11px/1.35 system-ui;
+}
+td button { margin: 2px; padding: 6px 8px; }
+#preview {
+  width: min(660px, 94vw);
+  padding: 20px;
+  border: none;
+  border-radius: 16px;
+  color: #24304a;
+}
+#preview::backdrop { background: rgb(12 18 42 / 72%); }
+#previewName { overflow-wrap: anywhere; min-width: 0; }
+#stage {
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: #101629;
+  color: white;
+  min-height: 150px;
+  overflow: hidden;
+  margin: 15px 0;
+}
+#stage > * { width: 100%; max-height: 56vh; object-fit: contain; }
+#stage.covered > * { filter: blur(28px); pointer-events: none; user-select: none; }
+#reveal { width: 100%; }

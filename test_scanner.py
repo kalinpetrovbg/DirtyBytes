@@ -1,4 +1,7 @@
 import csv
+import json
+import threading
+import time
 import os
 import sqlite3
 import sys
@@ -13,9 +16,9 @@ sys.path[:0] = [str(ROOT / ".packages"), str(ROOT)]
 
 from PIL import Image
 
-from models_runtime import Scores
+from models_runtime import Scores, Classifier
 from scanner_engine import ScanOptions, exclusive_scan, run_scan, source_identity
-from video_runtime import video_frames
+from video_runtime import video_frames, preview_frames
 
 
 class FixtureClassifier:
@@ -24,7 +27,7 @@ class FixtureClassifier:
     def __init__(self, _):
         self.calls = 0
 
-    def predict(self, image):
+    def predict(self, image, options):
         self.calls += 1
         marker = image.getpixel((0, 0))[0]
         return {
@@ -214,7 +217,7 @@ class ScannerTests(unittest.TestCase):
         class VideoClassifier:
             backend = "Test scores"
 
-            def predict(self, image):
+            def predict(self, image, options):
                 red_value, green_value, _ = image.getpixel((0, 0))
                 if red_value > 220:
                     return Scores(0.95, 0.75)
@@ -226,6 +229,11 @@ class ScannerTests(unittest.TestCase):
         result = run_scan(options, classifier_factory=lambda _: VideoClassifier())
         target = self.output / "Телефон" / "hit.MP4"
         self.assertEqual(result.report.name, "videos.csv")
+        hit = str(confirmed.relative_to(self.source))
+        self.assertEqual(float(rows_from(result)[hit]["detected_seconds"]), 3)
+        frame = next(preview_frames(confirmed, Event(), 3))
+        self.assertGreater(frame.getpixel((0, 0))[0], 220)
+        self.assertAlmostEqual(frame.info["seconds"], 3)
         rows = rows_from(result)
         self.assertEqual(rows[str(review.relative_to(self.source))]["classification"], "Review")
         self.assertTrue(rows[str(broken.relative_to(self.source))]["error"])
@@ -242,6 +250,7 @@ class ScannerTests(unittest.TestCase):
         saved_report = photo.report.read_bytes()
         repeat = run_scan(options, classifier_factory=lambda _: VideoClassifier())
         self.assertEqual(repeat.cached, 2)
+        self.assertEqual(float(rows_from(repeat)[hit]["detected_seconds"]), 3)
         self.assertEqual(repeat.copies["copied"], 0)
         self.assertEqual(repeat.copies["already_present"], 1)
         self.assertEqual(photo.report.read_bytes(), saved_report)
@@ -253,7 +262,7 @@ class ScannerTests(unittest.TestCase):
         class StopAfterFrame:
             backend = "Test scores"
 
-            def predict(self, _):
+            def predict(self, _, options):
                 stop.set()
                 return Scores(0.95, 0.75)
 
@@ -282,6 +291,65 @@ class ScannerTests(unittest.TestCase):
             modified = path.stat().st_mtime_ns + 2_000_000_000
             os.utime(path, ns=(modified, modified))
             self.assertEqual(self.scan(options=settings).cached, 0)
+
+    def test_shared_classification_cases(self):
+        image = Image.new("RGB", (32, 32))
+        for case in json.loads((ROOT / "classification_cases.json").read_text()):
+            options = ScanOptions(self.source, self.output, **case.get("options", {}))
+            model = Classifier.__new__(Classifier)
+            f, n = case["f"], case["n"]
+            model.falcons_score = unittest.mock.Mock(side_effect=f)
+            model.nude_score = unittest.mock.Mock(side_effect=[(v, "") for v in n])
+            full = Scores(f[0], max(n), "", f[1], f[2])
+            self.assertEqual(options.classify(full), tuple(case["expected"]))
+            self.assertEqual(options.classify(model.predict(image, options)), options.classify(full))
+            self.assertEqual(model.falcons_score.call_count + model.nude_score.call_count, case["calls"])
+
+    def test_partial_scores_rechecked_on_threshold_change(self):
+        self.photo("still.png", 1)
+        with patch.object(self.model, "predict", side_effect=[Scores(.6, .6, "", -1, -1), Scores(.6, .7, "", .9, .8)]):
+            first = self.scan()
+            self.assertEqual(rows_from(first)["still.png"]["falconsai_center"], "")
+            self.assertEqual(self.scan().cached, 1)
+            changed = self.scan(options={"nude": .8})
+            self.assertEqual((changed.cached, changed.counts["Review"]), (0, 1))
+
+    def test_pause_resume_and_stop(self):
+        from desktop import ScanControl
+        for action in ("resume", "set"):
+            gate = ScanControl()
+            gate.pause()
+            result = []
+            worker = threading.Thread(target=lambda: result.append(gate.is_set()), daemon=True)
+            worker.start()
+            elapsed = gate.elapsed()
+            worker.join(.03)
+            self.assertEqual(gate.elapsed(), elapsed)
+            self.assertTrue(worker.is_alive())
+            getattr(gate, action)()
+            worker.join(2)
+            self.assertEqual(result, [action == "set"])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows UI")
+    def test_desktop_preview(self):
+        import tkinter as tk
+        from desktop import Desktop
+        from review import Review
+        from scanner_engine import signature
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        Desktop(root)
+        path = self.photo("test.png", 1)
+        window = Review(root, [(path, path.name, signature(path), "Review", "strong_nudenet", None)])
+        deadline = time.monotonic() + 5
+        while not getattr(window, "image", None) and time.monotonic() < deadline:
+            root.update()
+            time.sleep(.01)
+        self.assertIsNotNone(window.image)
+        self.assertTrue(window.hidden)
+        window.reveal.invoke()
+        self.assertFalse(window.hidden)
+        window.close()
 
     def test_sampling_intervals(self):
         path = self.source / "constant.mp4"

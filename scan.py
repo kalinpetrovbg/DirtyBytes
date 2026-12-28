@@ -9,6 +9,7 @@ sys.path[:0] = [str(ROOT / ".packages"), str(ROOT)]
 
 
 def cli(args):
+    from config import THRESHOLDS, VIDEO_INTERVALS
     from desktop import summary_text
     from scanner_engine import ScanOptions, run_scan
 
@@ -17,13 +18,13 @@ def cli(args):
     parser.add_argument("output", type=Path)
     parser.add_argument("--media", choices=("photos", "videos"), default="photos")
     parser.add_argument("--report-only", action="store_true")
-    parser.add_argument("--video-mode", choices=("quick", "balanced", "deep"), default="balanced",
+    parser.add_argument("--video-mode", choices=tuple(VIDEO_INTERVALS), default="balanced",
                         help="Quick 10s, balanced 3s (default), deep 1s")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--device", choices=("auto", "cpu", "gpu"), default="auto")
-    parser.add_argument("--high", type=float, default=0.85)
-    parser.add_argument("--review", type=float, default=0.50)
-    parser.add_argument("--nude", type=float, default=0.60)
+    parser.add_argument("--high", type=float, default=THRESHOLDS["high"])
+    parser.add_argument("--review", type=float, default=THRESHOLDS["review"])
+    parser.add_argument("--nude", type=float, default=THRESHOLDS["nude"])
     options = ScanOptions(**vars(parser.parse_args(args)))
     stop = Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -57,6 +58,7 @@ def main():
     if len(sys.argv) != 1:
         print("Use --cli --help for command-line options.", file=sys.stderr)
         return 1
+    from config import THRESHOLDS, VIDEO_INTERVALS
     from desktop import launch
 
     launch()
