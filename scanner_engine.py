@@ -20,7 +20,7 @@ from PIL import Image
 from duplicates import DuplicateIndex
 from report import html_report
 from models_runtime import MODEL_KEY, Classifier, Scores, gif_frames, read_image
-from video_runtime import VIDEO_EXTENSIONS, VIDEO_INTERVALS, video_frames
+from video_runtime import VIDEO_EXTENSIONS, VIDEO_INTERVALS, video_frames, distinct_frames
 
 from config import CONFIG, RULES, THRESHOLDS, extensions
 
@@ -298,8 +298,8 @@ def csv_text(value):
 def strongest_frame(frames, model, options, stop):
     best = None
     rank = {"Normal": 0, "Review": 1, "NSFW": 2}
-    with closing(frames):
-        for frame in frames:
+    with closing(distinct_frames(frames)) as samples:
+        for frame in samples:
             if stop.is_set():
                 return None
             scores = model.predict(frame, options)

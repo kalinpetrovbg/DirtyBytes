@@ -1,7 +1,8 @@
 import { Backend } from "./backend.js";
-import { MODEL_SPECS, nudeScore, predictViews } from "./scanner.js";
+import { MODEL_SPECS, nudeScore, predictViews, inferOnce } from "./scanner.js";
 
 let ort, sessions, threads;
+const frameScores = new Map();
 const backend = new Backend(load, () => status("WebGPU unavailable. Switching to CPU…"));
 const status = (message) => postMessage({ status: message });
 async function modelBytes(spec) {
@@ -35,6 +36,7 @@ async function modelBytes(spec) {
   return new Uint8Array(bytes);
 }
 async function load(provider, adapter) {
+  frameScores.clear();
   if (sessions) {
     await Promise.allSettled(sessions.map(session => session.release()));
     sessions = null;
@@ -96,8 +98,10 @@ function input(source, size, detector) {
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, size, size);
   ctx.drawImage(source, 0, 0, w, h);
-  const pixels = ctx.getImageData(0, 0, size, size).data,
-    plane = size * size;
+  return { pixels: ctx.getImageData(0, 0, size, size).data, size, detector, w, h };
+}
+function tensor({ pixels, size, detector, w, h }) {
+  const plane = size * size;
   const data = new Float32Array(plane * 3);
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
@@ -107,20 +111,19 @@ function input(source, size, detector) {
           ? pixels[i * 4 + 2 - c] / 255
           : pixels[i * 4 + c] / 127.5 - 1;
     }
-  return { tensor: new ort.Tensor("float32", data, [1, 3, size, size]), w, h };
+  return new ort.Tensor("float32", data, [1, 3, size, size]);
 }
 async function run(session, tensor) {
   const result = await session.run({ [session.inputNames[0]]: tensor });
   return result[session.outputNames[0]];
 }
-async function falcons(source) {
-  const result = await run(sessions[0], input(source, 224, false).tensor);
+async function falcons(prepared) {
+  const result = await run(sessions[0], tensor(prepared));
   return 1 / (1 + Math.exp(result.data[0] - result.data[1]));
 }
-async function nude(source) {
-  const { tensor, w, h } = input(source, 320, true);
-  const result = await run(sessions[1], tensor);
-  return nudeScore(result.data, result.dims, w, h);
+async function nude(prepared) {
+  const result = await run(sessions[1], tensor(prepared));
+  return nudeScore(result.data, result.dims, prepared.w, prepared.h);
 }
 async function predict(bitmap, options) {
   const scale = Math.min(1, 768 / Math.max(bitmap.width, bitmap.height));
@@ -132,14 +135,21 @@ async function predict(bitmap, options) {
   const x = Math.round(w / 8),
     y = Math.round(h / 8),
     top = Math.round(h * 0.15);
-  return backend.run(() => predictViews(image, [
-    () => view(image, x, y, Math.max(1, w - 2 * x), Math.max(1, h - 2 * y)),
-    () => view(image, 0, top, w, Math.max(1, h - 2 * top)),
-  ], falcons, nude, options));
+  const cache = options.sequence ? frameScores : null;
+  return backend.run(() => {
+    let f = 0, n = 0;
+    return predictViews(image, [
+      () => view(image, x, y, Math.max(1, w - 2 * x), Math.max(1, h - 2 * y)),
+      () => view(image, 0, top, w, Math.max(1, h - 2 * top)),
+    ], source => inferOnce(cache, "f" + f++, input(source, 224, false), falcons),
+       source => inferOnce(cache, "n" + n++, input(source, 320, true), nude), options);
+  });
 }
 self.onmessage = async ({ data }) => {
   try {
-    if (data.type === "load") {
+    if (data.type === "endSequence") {
+      frameScores.clear();
+    } else if (data.type === "load") {
       threads = !data.singleThread && self.crossOriginIsolated
         ? Math.min(4, data.threads || 4, navigator.hardwareConcurrency || 4) : 1;
       await backend.start(data.preferGPU && !data.singleThread);

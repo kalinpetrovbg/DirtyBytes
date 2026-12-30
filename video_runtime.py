@@ -1,4 +1,4 @@
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image, ImageChops
 
 
 from config import CONFIG, VIDEO_INTERVALS, extensions
@@ -73,6 +73,28 @@ def decoded_frames(path, stop, start=0):
         raise VideoReadError("The video cannot be decoded.") from error
 
 
+def scene_changed(previous, current):
+    # RGB thumbnails: averaging the absolute channel sums avoids building 3 histograms.
+    diff = ImageChops.difference(previous, current)
+    return sum(diff.tobytes()) >= CONFIG["sceneDifference"] * current.width * current.height * 3
+
+
+def distinct_frames(frames):
+    """Reuse the previous decision only for identical consecutive RGB inputs."""
+    previous = None
+    try:
+        for image in frames:
+            if previous is not None and image.size == previous.size and image.mode == previous.mode:
+                # Reject most moving frames before allocating any pixel buffers.
+                center = image.width // 2, image.height // 2
+                if image.getpixel(center) == previous.getpixel(center) and image.tobytes() == previous.tobytes():
+                    continue
+            previous = image
+            yield image
+    finally:
+        frames.close()
+
+
 def video_frames(path, stop, mode="balanced"):
     interval = VIDEO_INTERVALS[mode]
     next_sample = 0
@@ -80,14 +102,13 @@ def video_frames(path, stop, mode="balanced"):
     last_frame = sampled_frame = None
     for frame, elapsed in decoded_frames(path, stop):
         last_frame = frame
+        due = elapsed + 1e-6 >= next_sample
         changed = False
         if mode != "quick":
             thumbnail = frame.to_image(width=32, height=18)
-            if previous is not None:
-                diff = ImageChops.difference(previous, thumbnail)
-                changed = sum(ImageStat.Stat(diff).mean) / 3 >= CONFIG["sceneDifference"]
+            if not due and previous is not None:
+                changed = scene_changed(previous, thumbnail)
             previous = thumbnail
-        due = elapsed + 1e-6 >= next_sample
         if due:
             next_sample = (int((elapsed + 1e-6) / interval) + 1) * interval
         if due or changed:

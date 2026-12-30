@@ -437,9 +437,17 @@ async function scan(retry) {
         const key = cacheKey(file, options, sequence || cached?.partial);
         let result = original?.result ?? (cached?.key === key ? cached.result : null);
         if (!result) {
-          if (media === "videos") result = await scanVideo(file, options, controls);
-          else if (gif) result = await scanGif(file, options, controls);
-          else result = { scores: await controls.predict(await createImageBitmap(file)) };
+          if (sequence) {
+            const scanMedia = gif ? scanGif : scanVideo;
+            const sequenceOptions = { ...options, sequence: true };
+            try {
+              result = await scanMedia(file, options, {
+                ...controls, predict: bitmap => predict(bitmap, sequenceOptions),
+              });
+            } finally {
+              worker?.postMessage({ type: "endSequence" });
+            }
+          } else result = { scores: await controls.predict(await createImageBitmap(file)) };
           if (!result || stopped) break;
         }
         if (!original) remember({ path: entry.path, result });

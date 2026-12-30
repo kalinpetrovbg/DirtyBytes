@@ -100,10 +100,31 @@ export function strongest(best, scores, options, position) {
 export function sceneChanged(previous, pixels) {
   if (!previous) return false;
   let difference = 0;
-  for (let i = 0; i < pixels.length; i++) {
-    if (i % 4 !== 3) difference += Math.abs(previous[i] - pixels[i]);
+  const limit = config.sceneDifference * pixels.length * 0.75;
+  for (let i = 0; i < pixels.length; i += 4) {
+    difference += Math.abs(previous[i] - pixels[i]) +
+      Math.abs(previous[i + 1] - pixels[i + 1]) +
+      Math.abs(previous[i + 2] - pixels[i + 2]);
+    if (difference >= limit) return true;
   }
-  return difference >= config.sceneDifference * pixels.length * 0.75;
+  return false;
+}
+
+// Each slot represents one model and one view, scoped to a single video or GIF.
+// Match every packed RGBA pixel and the unpadded dimensions before skipping inference.
+export async function inferOnce(cache, slot, input, infer) {
+  if (!cache) return infer(input);
+  const { pixels, w, h } = input;
+  const words = new Uint32Array(pixels.buffer, pixels.byteOffset, pixels.byteLength / 4);
+  const last = cache.get(slot);
+  if (last && last.w === w && last.h === h && last.words.length === words.length) {
+    let i = 0;
+    while (i < words.length && words[i] === last.words[i]) i++;
+    if (i === words.length) return last.result;
+  }
+  const result = await infer(input);
+  cache.set(slot, { words, w, h, result });
+  return result;
 }
 
 export function resultIndex() {

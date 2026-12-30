@@ -76,9 +76,10 @@ export async function scanVideo(file, options, { checkpoint, predict, status, st
       if (options.sampling !== "quick") {
         context.drawImage(bitmap, 0, 0, 32, 18);
         const pixels = context.getImageData(0, 0, 32, 18).data;
-        const changed = sceneChanged(previous, pixels);
+        const due = time >= last || time % interval === 0;
+        const skip = !due && !sceneChanged(previous, pixels);
         previous = pixels;
-        if (!changed && time < last && time % interval !== 0) {
+        if (skip) {
           bitmap.close();
           continue;
         }

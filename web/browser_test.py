@@ -23,6 +23,7 @@ def run(browser, url, folder):
         window.Worker = class {
           terminate() { window.terminations++; }
           postMessage({type, bitmap, singleThread, preferGPU}) {
+            if (type === 'endSequence') return;
             if (type === 'load') {
               this.gpu = preferGPU && !singleThread;
               if (window.terminations) this.onmessage({data: {result: {threads: 1, gpu:this.gpu}}});

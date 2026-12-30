@@ -1,8 +1,21 @@
 <img src="web/dirtybytes.svg" alt="DirtyBytes logo" width="120" />
 
-# DirtyBytes v1.7 — Local image and video scanner
+# DirtyBytes v1.7.1 — Local image and video scanner
 
 DirtyBytes detects nudity and sexually explicit content in **both images and videos**, using Falconsai and NudeNet. The two AI models run locally on your device. The browser application and the Windows desktop application never need to upload your media for analysis.
+
+## Faster video and GIF scans in v1.7.1
+
+The regular 1, 3 and 10 second intervals, scene threshold and early exit on confirmation are unchanged. Scheduled frames bypass redundant scene comparisons. Windows compares consecutive decoded RGB samples at scanner resolution. The browser checks the exact pixels and dimensions prepared for each model and crop, retaining at most one input per view during that file. Identical inputs reuse the previous score. Similar images still require inference. Frame reuse is separate from the file-level **AI skipped** counter.
+
+In a local CPU check with both ONNX models, two synthetic 12-second MPEG-4 clips (640×360, 24 fps) each had 13 Deep samples. Median decoding plus inference time over five alternating runs with three inference threads, excluding startup and I/O for reports:
+
+| Clip | v1.7 | v1.7.1 | Samples evaluated by AI |
+|---|---:|---:|---:|
+| Static graphic | 3.024 s | 0.815 s | 13 → 3 |
+| Moving graphic | 2.506 s | 2.382 s | 13 → 13 |
+
+These measurements use the Python video pipeline on a Linux CPU. Compression can introduce differences even in static scenes. Small differences in timing for moving content can be run-to-run variation.
 
 ## Browsing results in v1.7
 

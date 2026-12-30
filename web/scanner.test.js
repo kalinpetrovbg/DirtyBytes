@@ -204,3 +204,21 @@ test("reused file count never counts a duplicate as a second cache hit", () => {
   assert.equal(index.cached, 1);
   assert.equal(index.cached + index.groups.Duplicates.length, 2);
 });
+
+test("repeat inference requires identical model pixels, dimensions and view", async () => {
+  const { inferOnce } = await import("./scanner.js");
+  const cache = new Map();
+  let calls = 0;
+  const infer = () => ++calls;
+  const input = { pixels:new Uint8ClampedArray(128), w:8, h:4 };
+  assert.equal(await inferOnce(cache,"f0",input,infer),1);
+  assert.equal(await inferOnce(cache,"f0",structuredClone(input),infer),1);
+  const changed = structuredClone(input);
+  changed.pixels[126] = 1;
+  assert.equal(await inferOnce(cache,"f0",changed,infer),2);
+  assert.equal(await inferOnce(cache,"n0",changed,infer),3);
+  assert.equal(await inferOnce(cache,"n0",{ ...changed, h:3 },infer),4);
+  cache.clear();
+  assert.equal(await inferOnce(cache,"f0",changed,infer),5);
+  assert.equal(await inferOnce(null,"f0",changed,infer),6);
+});

@@ -475,6 +475,28 @@ class ScannerTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.assertEqual(len(list(video_frames(path, Event(), mode))), count)
 
+    def test_exact_repeated_samples_and_scene_threshold(self):
+        from video_runtime import distinct_frames, scene_changed
+        from config import CONFIG
+        base = Image.new("RGB", (32, 18))
+        threshold = CONFIG["sceneDifference"]
+        self.assertTrue(scene_changed(base, Image.new("RGB", base.size, (threshold,)*3)))
+        below = Image.new("RGB", base.size, (threshold,)*3)
+        below.putpixel((0, 0), (threshold-1, threshold, threshold))
+        self.assertFalse(scene_changed(base, below))
+        corner = base.copy()
+        corner.putpixel((0, 0), (1, 0, 0))
+        other = Image.new("RGB", (18, 32))
+        frames = [base, base.copy(), corner, corner.copy(), base, other]
+        self.assertEqual(list(distinct_frames(iter_image for iter_image in frames)), [base, corner, base, other])
+
+    def test_static_video_predicts_once(self):
+        write_video(self.source / "still.mp4", [(0, 0, 0)] * 49)
+        with patch.object(self.model, "predict", return_value=Scores(0.1, 0.1)) as predict:
+            result = self.scan(options={"media": "videos", "video_mode": "deep"})
+            self.assertEqual(result.counts["Normal"], 1)
+            self.assertEqual(predict.call_count, 1)
+
     def test_short_scene_and_modes(self):
         path = self.source / "short.mp4"
         write_video(path, [(0, 0, 0)] * 4 + [(255, 255, 255)] * 4 + [(0, 0, 0)] * 20)

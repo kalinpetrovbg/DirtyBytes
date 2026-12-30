@@ -34,7 +34,7 @@ jobs:
           if ($rows.Count -ne 1 -or !$rows[0].falconsai_nsfw -or !$rows[0].nudenet_score) { throw "Missing prediction" }
       - uses: actions/upload-artifact@v4
         with:
-          name: DirtyBytes-v1.7-Windows-x64
+          name: DirtyBytes-v1.7.1-Windows-x64
           path: dist/DirtyBytes/
           if-no-files-found: error
           compression-level: 1

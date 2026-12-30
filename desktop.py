@@ -73,7 +73,7 @@ class Desktop:
         self.status = tk.StringVar(value="Choose a source and output folder.")
         self.inputs = []
 
-        window.title("DirtyBytes v1.7 · Local image and video scanner")
+        window.title("DirtyBytes v1.7.1 · Local image and video scanner")
         self.prefs = Preferences()
         self.retry = None
         self.threads = tk.StringVar(value="Auto")
